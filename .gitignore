@@ -1,0 +1,17 @@
+﻿# Build output
+/build/
+/out/
+/vcpkg_installed/
+*.user
+.vs/
+bin/
+obj/
+
+# Local secrets / machine config
+.env
+.claude/settings.local.json
+config/*.local.json
+
+# Runtime data
+data/*.sqlite
+*.mccbim

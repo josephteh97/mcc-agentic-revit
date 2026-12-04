@@ -1,0 +1,40 @@
+## ADDED Requirements
+
+### Requirement: Configurable OpenAI-compatible VLM
+The agent SHALL call an OpenAI-compatible chat-completions endpoint whose base URL, model id, timeout and temperature are read from `config/studio.json`. The defaults SHALL be the local Ollama endpoint and the placeholder model `qwen3.5:4b`. Changing to `aisingapore/Qwen-SEA-LION-v4.5-27B-IT:q6_k` SHALL require only a config change.
+
+#### Scenario: Swap model
+- **WHEN** `vlm.model` is changed in the config and the app restarts
+- **THEN** all agent calls use the new model with no code change
+
+### Requirement: Capability probe
+At startup the agent SHALL probe the configured model for image input and tool calling, and SHALL show the result in the UI. If tool calling is unsupported, the agent SHALL use structured-JSON mode, validated against the tool schemas. If image input is unsupported, vision-dependent steps SHALL be refused with a visible message.
+
+#### Scenario: Model lacks tool calling
+- **WHEN** the probe finds that the model does not emit valid tool calls
+- **THEN** the agent runs in structured-JSON mode and the UI shows "tool calling: fallback"
+
+#### Scenario: Ollama not running
+- **WHEN** the endpoint is unreachable
+- **THEN** the UI shows the agent as offline, and manual modelling and the MCP tools remain usable
+
+### Requirement: Tool-calling loop
+The agent SHALL run a loop that sends the conversation, the available tools and relevant images to the VLM, executes the returned tool calls through the MCP registry, and feeds the results back until the VLM returns a final answer or a step limit is reached.
+
+#### Scenario: Malformed tool call
+- **WHEN** the VLM returns a tool call with invalid arguments
+- **THEN** the agent returns the validation error to the VLM once, and on a second failure records an uncertainty and continues
+
+### Requirement: Cited Q&A
+When the user asks a question about the drawings or the model, the agent SHALL answer using tools, and SHALL cite the sheet and region, or the element ids, that support each factual claim. It SHALL say when it cannot find supporting evidence.
+
+#### Scenario: Ask a column size
+- **WHEN** the user asks "what size is column C3 on level 2?"
+- **THEN** the answer states the size and cites the sheet id and the quoted text it came from
+
+### Requirement: Figured text over measurement
+The agent SHALL take dimensions from figured text (dimension strings, schedules, type marks). A value derived from pixel measurement SHALL be marked estimated and SHALL create an uncertainty.
+
+#### Scenario: No figured dimension
+- **WHEN** a beam size is only obtainable by scaling the drawing
+- **THEN** the beam is placed as `Unverified`, with an estimated size and a ledger entry asking for the size

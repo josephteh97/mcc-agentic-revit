@@ -1,0 +1,102 @@
+## 0. Toolchain prerequisites (user-installed)
+
+- [ ] 0.1 Install Visual Studio 2022 Build Tools with "Desktop development with C++" and the ".NET Framework 4.8 targeting pack"
+- [ ] 0.2 Install CMake (≥ 3.27) and vcpkg; set `VCPKG_ROOT`
+- [ ] 0.3 Confirm `cl`, `cmake`, `vcpkg`, `dotnet`, `python` and `ollama` resolve from a Developer PowerShell
+- [ ] 0.4 With user confirmation, rename the stale `%APPDATA%\Autodesk\Revit\Addins\2023\RevitService.addin` to `.disabled`
+
+## 1. Repository scaffold
+
+- [ ] 1.1 Create `CMakeLists.txt`, `CMakePresets.json` (x64-debug/release, MSVC) and a `vcpkg.json` manifest (imgui[docking,glfw-binding,opengl3-binding], glfw3, glad, nlohmann-json, cpp-httplib, sqlitecpp, spdlog, gtest)
+- [ ] 1.2 Add a PDFium prebuilt binaries fetch step (`cmake/FetchPdfium.cmake`) and link it
+- [ ] 1.3 Create the `src/{app,model,mcp,agent,drawing,export,ui}`, `tools/mcp-stdio-shim`, `addin/MccRvtConverter`, `tests`, `config`, `data` folders and `.gitignore`
+- [ ] 1.4 Add `josephteh97/grid-detector` as a git submodule at `vendor/grid-detector` plus a venv bootstrap script (`scripts/setup-grid-venv.ps1`)
+- [ ] 1.5 Add `config/studio.json` with VLM defaults (`http://localhost:11434/v1`, `qwen3.5:4b`), confidence threshold 0.7 and paths
+- [ ] 1.6 Verify an empty app and the test target build with `cmake --build --preset x64-debug`
+
+## 2. Model core
+
+- [ ] 2.1 Implement element and type records (Level, Grid, Column, Beam, Slab, Wall; rectangle/circle/thickness profiles; material) in mm
+- [ ] 2.2 Implement provenance fields (step_id, evidence, confidence, status)
+- [ ] 2.3 Implement the command stack with step grouping (begin/commit/rollback) and undo/redo
+- [ ] 2.4 Implement step idempotency (re-running a step_id updates instead of duplicating)
+- [ ] 2.5 Implement SQLite `.mccbim` save/load for model, job queue, ledger and checkpoints
+- [ ] 2.6 GoogleTest: creation and validation, rollback, undo, idempotency, save/load round-trip
+
+## 3. UI shell and viewport
+
+- [ ] 3.1 GLFW + OpenGL 3.3 + ImGui docking main window with the default panel layout
+- [ ] 3.2 3D viewport: extrusion mesh generation, orbit/pan/zoom camera, level filter, picking, Unverified styling
+- [ ] 3.3 Properties panel with provenance and a link to evidence
+- [ ] 3.4 Offscreen render for `snapshot_view` (PNG of plan or 3D view per level)
+
+## 4. Embedded MCP
+
+- [ ] 4.1 JSON-RPC 2.0 + MCP core (`initialize`, `tools/list`, `tools/call`) with JSON Schema argument validation
+- [ ] 4.2 Transport interface; in-process transport; model-thread dispatch queue
+- [ ] 4.3 Named-pipe server `\\.\pipe\mcc-bim-studio-mcp` with a current-user-only ACL
+- [ ] 4.4 `mcc-mcp-stdio.exe` shim relaying stdio ↔ pipe, with a clear error when the app is not running
+- [ ] 4.5 Register model tools (create_levels … rollback_step), with batch semantics and per-item errors
+- [ ] 4.6 GoogleTest: protocol conformance, schema errors, concurrency serialisation; verify no listening sockets
+- [ ] 4.7 Manual check: attach Claude Code to the shim and call `tools/list` and `place_columns`
+
+## 5. Drawing ingestion
+
+- [ ] 5.1 PDFium sheet loader, page render and `crop_region` with a pixel↔sheet transform
+- [ ] 5.2 Text-span extraction and `search_text` (substring + regex); flag raster sheets
+- [ ] 5.3 Drawing viewer panel with pan/zoom and grid/evidence overlays
+- [ ] 5.4 `detect_grids`: run grid-detector in the venv, parse its JSON (add a `--json` flag upstream if absent), map refusals to refusal results
+- [ ] 5.5 Test: the MRS-326 RRC6-00 reference returns 7 V × 4 H; a missing Python returns a named-dependency error
+
+## 6. IFC4 export
+
+- [ ] 6.1 STEP writer core (entity ids, header, string escaping, units in mm)
+- [ ] 6.2 Spatial structure, storeys, IfcGrid/IfcGridAxis
+- [ ] 6.3 IfcColumn/IfcBeam/IfcSlab/IfcWall with IfcExtrudedAreaSolid (rectangle and circle profiles) and materials
+- [ ] 6.4 `Pset_MCC_Agent` property sets
+- [ ] 6.5 Golden-file tests plus a test-time `ifcopenshell.validate` check and placement fidelity (≤ 0.5 mm)
+
+## 7. VLM client
+
+- [ ] 7.1 OpenAI-compatible chat client (cpp-httplib) with image content parts, tools, timeouts and streaming off
+- [ ] 7.2 Capability probe (image input, tool calling) with the result shown in the UI; offline handling
+- [ ] 7.3 Structured-JSON fallback mode with schema validation and a single retry
+- [ ] 7.4 Prompt library (system prompt with the figured-text rule, tool usage guidance, lesson injection slot)
+
+## 8. Agent loop and job runner
+
+- [ ] 8.1 Tool-calling loop over the in-process MCP registry with a step limit and error feedback
+- [ ] 8.2 Ingest stage: sheet classification and storey/drawing number capture
+- [ ] 8.3 Planner: per-storey work list with evidence, persisted to the queue
+- [ ] 8.4 Executor: run-until-empty, per-item failure isolation, confidence threshold → Verified / Unverified / skipped
+- [ ] 8.5 Per-category self-check (snapshot_view vs drawing crop) → uncertainties
+- [ ] 8.6 Checkpoint/resume: roll back `running` steps on startup and continue
+- [ ] 8.7 Completion report in chat; pause/resume controls
+- [ ] 8.8 Cited Q&A mode for free-form questions
+- [ ] 8.9 Tests with a mock VLM: one failing item doesn't stop the job; resume produces no duplicates
+
+## 9. Learn-and-do
+
+- [ ] 9.1 Uncertainty ledger storage and tools (`record_uncertainty`, status transitions)
+- [ ] 9.2 Lesson proposal from chat corrections, with user confirmation; `data/lessons.sqlite`
+- [ ] 9.3 Apply a confirmed lesson to matching open items as undoable steps; resolve their ledger entries
+- [ ] 9.4 Lesson retrieval at plan time (scope + trigger matching); lessons panel to list/disable/delete
+- [ ] 9.5 Uncertainty panel with answer/dismiss routed through chat
+- [ ] 9.6 Tests: a lesson fixes N items; a disabled lesson is not retrieved; a new job reuses a lesson
+
+## 10. RVT conversion add-in
+
+- [ ] 10.1 C# net48 `MccRvtConverter` add-in project referencing Revit 2023 `RevitAPI.dll`/`RevitAPIUI.dll` (no copy-local) plus an `.addin` manifest
+- [ ] 10.2 Named-pipe listener + ExternalEvent handler (port the threading pattern from v5 `revit_server/RevitAddin/App.cs`)
+- [ ] 10.3 IFC open with the configured template, SaveAs `.rvt`, and a category count report
+- [ ] 10.4 `export_rvt` tool in the app, with the single-Revit-2023-instance guard and a generic-model mismatch flag
+- [ ] 10.5 Build/deploy script `addin/build_and_deploy.ps1`
+
+## 11. End-to-end validation
+
+- [ ] 11.1 Choose an evaluation set of CR301 storey sheets with ground-truth counts (with the user)
+- [ ] 11.2 E2E run with the placeholder model: levels, grids and columns built through MCP, report and uncertainties shown
+- [ ] 11.3 Kill and restart the app mid-job; confirm resume without duplicates
+- [ ] 11.4 Answer an uncertainty in chat; confirm the lesson is applied and reused on the next storey
+- [ ] 11.5 Export IFC, convert to RVT in Revit 2023, verify category counts
+- [ ] 11.6 Switch `vlm.model` to SEA-LION once it is pulled; rerun the probe and the eval set and record the results
