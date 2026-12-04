@@ -44,14 +44,16 @@ json AgentLoop::tools_for(Purpose purpose) const {
     // The runner owns steps (each work item is one step, via step_id on the batch tools); an agent
     // that opens a step and forgets to commit it blocks every later tool call. File-level tools are
     // the user's, not the agent's.
-    static const std::set<std::string> withheld = {"begin_step", "commit_step", "rollback_step", "export_ifc", "add_drawings"};
+    // memory_add too: the agent saves memory only through a teaching summary the user confirmed.
+    static const std::set<std::string> withheld = {"begin_step", "commit_step", "rollback_step", "export_ifc", "add_drawings", "memory_add"};
     json out = json::array();
     for (const auto& t : all)
       if (!withheld.contains(t.value("name", ""))) out.push_back(t);
     return out;
   }
-  static const std::set<std::string> read_only = {"list_sheets", "render_sheet", "crop_region", "search_text", "read_text",
-                                                  "detect_grids", "query_elements", "get_model_summary", "snapshot_view"};
+  static const std::set<std::string> read_only = {"list_sheets",    "render_sheet",      "crop_region",       "search_text",
+                                                  "read_text",      "detect_grids",      "query_elements",    "get_model_summary",
+                                                  "snapshot_view",  "memory_lookup_term", "memory_lookup_image", "get_job_state"};
   json out = json::array();
   for (const auto& t : all)
     if (read_only.contains(t.value("name", ""))) out.push_back(t);

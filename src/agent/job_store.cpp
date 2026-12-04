@@ -69,7 +69,22 @@ JobStore::JobStore(const std::filesystem::path& path)
       "  id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL DEFAULT 0, item_id INTEGER NOT NULL DEFAULT 0,"
       "  element_ids TEXT NOT NULL DEFAULT '[]', question TEXT NOT NULL, best_guess TEXT NOT NULL DEFAULT '',"
       "  evidence TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '',"
-      "  created TEXT NOT NULL DEFAULT (datetime('now')));");
+      "  created TEXT NOT NULL DEFAULT (datetime('now')), kind TEXT NOT NULL DEFAULT 'question');");
+  // projects created before the 'kind' column existed
+  bool has_kind = false;
+  {
+    SQLite::Statement q(*db_, "PRAGMA table_info(uncertainties)");
+    while (q.executeStep()) has_kind = has_kind || q.getColumn(1).getString() == "kind";
+  }
+  if (!has_kind) db_->exec("ALTER TABLE uncertainties ADD COLUMN kind TEXT NOT NULL DEFAULT 'question'");
+}
+
+int JobStore::clear_blockers(std::int64_t job_id, const std::string& note) {
+  std::lock_guard lk(mu_);
+  SQLite::Statement q(*db_, "UPDATE uncertainties SET status = 'resolved', answer = ? WHERE job_id = ? AND status = 'open' AND kind = 'blocker'");
+  q.bind(1, note);
+  q.bind(2, job_id);
+  return q.exec();
 }
 
 JobStore::~JobStore() = default;
@@ -204,8 +219,8 @@ std::map<std::string, int> JobStore::status_counts(std::int64_t job_id) const {
 std::int64_t JobStore::add_uncertainty(Uncertainty u) {
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_,
-                      "INSERT INTO uncertainties(job_id, item_id, element_ids, question, best_guess, evidence, status) "
-                      "VALUES(?, ?, ?, ?, ?, ?, ?)");
+                      "INSERT INTO uncertainties(job_id, item_id, element_ids, question, best_guess, evidence, status, kind) "
+                      "VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
   q.bind(1, u.job_id);
   q.bind(2, u.item_id);
   q.bind(3, u.element_ids.dump());
@@ -213,6 +228,7 @@ std::int64_t JobStore::add_uncertainty(Uncertainty u) {
   q.bind(5, u.best_guess);
   q.bind(6, u.evidence.dump());
   q.bind(7, u.status);
+  q.bind(8, u.kind);
   q.exec();
   return db_->getLastInsertRowid();
 }
@@ -220,7 +236,7 @@ std::int64_t JobStore::add_uncertainty(Uncertainty u) {
 std::vector<Uncertainty> JobStore::uncertainties(std::optional<std::int64_t> job_id, const std::string& status) const {
   std::lock_guard lk(mu_);
   std::string sql =
-      "SELECT id, job_id, item_id, element_ids, question, best_guess, evidence, status, answer, created FROM uncertainties WHERE 1=1";
+      "SELECT id, job_id, item_id, element_ids, question, best_guess, evidence, status, answer, created, kind FROM uncertainties WHERE 1=1";
   if (job_id) sql += " AND job_id = ?";
   if (!status.empty()) sql += " AND status = ?";
   sql += " ORDER BY id";
@@ -241,6 +257,7 @@ std::vector<Uncertainty> JobStore::uncertainties(std::optional<std::int64_t> job
     u.status = q.getColumn(7).getString();
     u.answer = q.getColumn(8).getString();
     u.created = q.getColumn(9).getString();
+    u.kind = q.getColumn(10).getString();
     out.push_back(std::move(u));
   }
   return out;

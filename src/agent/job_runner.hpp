@@ -16,6 +16,7 @@
 #include "agent/agent_loop.hpp"
 #include "agent/job_store.hpp"
 #include "agent/job_tools.hpp"
+#include "agent/memory_store.hpp"
 #include "agent/planner.hpp"
 #include "agent/probe.hpp"
 
@@ -26,6 +27,7 @@ struct RunnerConfig {
   double confidence_threshold = 0.7;
   std::string project_name;
   std::vector<std::string> lessons;  // injected into every system prompt (learn-and-do)
+  MemoryStore* memory = nullptr;     // lessons + dictionary entries relevant to each item are added too
 };
 
 struct RunnerHooks {
@@ -67,7 +69,7 @@ class JobRunner {
   void clear_step(const std::string& step_id);
   void close_open_step();
   void ask(const WorkItem& item, const std::string& question, const nlohmann::json& element_ids = nlohmann::json::array(),
-           const std::string& best_guess = "");
+           const std::string& best_guess = "", const std::string& kind = "question");
   nlohmann::json tool(const std::string& name, const nlohmann::json& args);
   void log(const std::string& msg) const {
     if (hooks_.log) hooks_.log(msg);

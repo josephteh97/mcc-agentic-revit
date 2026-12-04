@@ -364,6 +364,8 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
            ElementId id = it["element_id"];
            const Element* e = d->find(id);
            if (!e) throw ModelError(std::format("element {} does not exist", id));
+           if (std::string scope = hooks->edit_scope ? hooks->edit_scope() : std::string{}; !scope.empty() && e->provenance.step_id != scope)
+             throw ModelError(std::format("element {} was not built in this work item ('{}'); only its own elements may be changed", id, scope));
            json data = e->data;
            if (it.contains("data")) data.merge_patch(it["data"]);
            Provenance p = e->provenance;
@@ -425,6 +427,9 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                      return ToolOutput{run_batch(*d, a, "ids", *hooks, [&](const json& it) {
                        ElementId id = it.get<ElementId>();
                        const Element* e = d->find(id);
+                       if (std::string scope = hooks->edit_scope ? hooks->edit_scope() : std::string{};
+                           e && !scope.empty() && e->provenance.step_id != scope)
+                         throw ModelError(std::format("element {} was not built in this work item ('{}'); only its own elements may be deleted", id, scope));
                        std::string key = e ? e->key : "";
                        d->remove(id);
                        return Upserted{id, key, "deleted"};

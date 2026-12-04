@@ -41,7 +41,7 @@ std::string normalise_storey(const std::string& text) {
   if (std::regex_search(t, m, std::regex(R"(\bL0*(\d{1,3})\b)"))) return "L" + m[1].str();
   if (std::regex_search(t, m, std::regex(R"(\bBASEMENT\s*0*(\d{0,2})\b)"))) return "B" + (m[1].str().empty() ? std::string("1") : m[1].str());
   if (std::regex_search(t, m, std::regex(R"(\bB0*(\d{1,2})\b)"))) return "B" + m[1].str();
-  if (std::regex_search(t, std::regex(R"(\bROOF\b)"))) return "RF";
+  if (std::regex_search(t, std::regex(R"(\bROOF\b|^\s*RF\s*$|\bRF\b)"))) return "RF";
   if (std::regex_search(t, std::regex(R"(\bGROUND\s+(?:FLOOR|LEVEL|STOREY)\b)"))) return "L1";
   return "";
 }

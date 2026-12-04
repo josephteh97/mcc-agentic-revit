@@ -1,6 +1,7 @@
 #pragma once
 // MCC BIM Studio desktop shell: GLFW window + Dear ImGui docking UI around one Document.
 #include <deque>
+#include <map>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -12,6 +13,9 @@
 
 #include "agent/job_store.hpp"
 #include "agent/job_tools.hpp"
+#include "agent/memory_store.hpp"
+#include "agent/memory_tools.hpp"
+#include "agent/teaching.hpp"
 #include "agent/probe.hpp"
 #include "agent/vlm_client.hpp"
 #include "core/config.hpp"
@@ -50,6 +54,9 @@ class StudioApp {
     std::optional<std::string> model_override;     // VLM model id instead of config/studio.json
     bool build = false;                            // start a build job once the model check is done
     std::optional<std::string> ask;                // send this chat question once the model check is done
+    bool confirm_teaching = false;                 // TEST ONLY: confirm the first teaching proposal unattended
+    bool resume = false;                           // resume the project's build job once idle
+    std::optional<std::filesystem::path> memory_dir;  // memory store folder instead of config paths.memory_dir
     std::optional<std::filesystem::path> save_as;  // project path for the session (created if missing)
   };
 
@@ -81,6 +88,13 @@ class StudioApp {
   void draw_chat();
   void draw_progress();
   void draw_uncertainties();
+
+  // learn-and-do (agent_panels.cpp / memory_panel.cpp)
+  std::vector<float> embed_text(const std::string& text);  // empty when no embedding model; any thread
+  void confirm_proposal();
+  void draw_memory();
+  void release_memory_thumbs();
+  std::string project_name() const;
 
   // panels
   void draw_menu();
@@ -147,6 +161,26 @@ class StudioApp {
   double cache_time_ = -1;
   bool build_on_start_ = false;
   std::optional<std::string> ask_on_start_;
+  bool auto_confirm_ = false;
+  bool resume_on_start_ = false;
+
+  // learn-and-do
+  std::unique_ptr<agent::MemoryStore> memory_;
+  agent::MemoryToolContext mem_ctx_;
+  std::optional<agent::TeachingProposal> pending_proposal_;  // waiting for Confirm / Edit / Reject (UI thread)
+  bool revising_ = false;                                    // the next chat message corrects the proposal
+  std::atomic<bool> embed_disabled_{false};                  // embedding model unavailable: stop trying
+  std::int64_t answering_id_ = 0;                            // uncertainty being answered in its panel
+  char answer_buf_[2048] = "";
+  int memory_tab_ = 0;
+  char memory_filter_[128] = "";
+  std::int64_t editing_lesson_ = 0, editing_entry_ = 0;
+  char edit_buf_[2048] = "", edit_buf2_[512] = "", edit_buf3_[512] = "";
+  std::map<std::int64_t, unsigned> memory_thumbs_;  // entry id -> GL texture
+  double memory_cache_time_ = -1;
+  std::vector<agent::Lesson> lessons_cache_;
+  std::vector<agent::DictEntry> entries_cache_;
+  std::vector<agent::TeachingSummary> summaries_cache_;
 };
 
 }  // namespace mcc::ui

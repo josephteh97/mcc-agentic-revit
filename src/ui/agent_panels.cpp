@@ -51,6 +51,12 @@ void StudioApp::open_job_store() {
   current_job_ = 0;
   items_cache_.clear();
   open_cache_.clear();
+  pending_proposal_.reset();
+  revising_ = false;
+  {
+    std::lock_guard lk(mem_ctx_.mu);
+    mem_ctx_.project = project_name();
+  }
   if (!path_) return;
   try {
     jobs_ = std::make_unique<agent::JobStore>(*path_);
@@ -130,10 +136,41 @@ void StudioApp::send_chat(const std::string& text) {
   pause_ = false;
   const int max_steps = config_.get<int>("/agent/max_tool_steps_per_question"_json_pointer, 10);
   const double threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
-  std::string project = path_ ? core::to_utf8(path_->stem()) : "untitled";
-  agent_thread_ = std::thread([this, text, caps = *capabilities_, vlm = vlm_cfg_, max_steps, threshold, project] {
+  std::string project = project_name();
+  // Teaching: a correction, an answer, a definition, or a region pointed at -> a summary to confirm.
+  const bool revise = revising_ && pending_proposal_.has_value();
+  const bool maybe_teaching = revise || agent::looks_like_teaching(text, !open_cache_.empty());
+  std::optional<agent::TeachingProposal> previous = revise ? pending_proposal_ : std::nullopt;
+  std::vector<agent::Uncertainty> open = open_cache_;
+  std::string recent;
+  for (std::size_t i = chat_.size() > 8 ? chat_.size() - 8 : 0; i < chat_.size(); ++i)
+    if (chat_[i].role == "you" || chat_[i].role == "agent") recent += chat_[i].role + ": " + chat_[i].text.substr(0, 400) + "\n";
+  revising_ = false;
+  agent_thread_ = std::thread([this, text, caps = *capabilities_, vlm = vlm_cfg_, max_steps, threshold, project, maybe_teaching, previous,
+                               open, recent] {
     try {
       agent::VlmClient client(vlm);
+      if (maybe_teaching) {
+        agent::TeachingProposal p = agent::propose_teaching(client, text, open, recent, previous ? &*previous : nullptr);
+        if (p.teaching) {
+          std::string card = p.render();
+          try {
+            dispatcher_.call_sync([&] {
+              pending_proposal_ = p;
+              post_chat("proposal", card);
+              return 0;
+            });
+          } catch (...) {
+          }
+          agent_busy_ = false;
+          return;
+        }
+        if (previous) {  // a correction that no longer reads as teaching: keep the earlier draft on offer
+          post_chat_async("system", "I could not turn that into a revised summary. The earlier draft is still waiting: Confirm, Edit or Reject.");
+          agent_busy_ = false;
+          return;
+        }
+      }
       agent::AgentLoop loop(*mcp_, client, caps.mode);
       json tools = loop.tools_for(agent::Purpose::Answer);
       if (qa_history_.empty()) {
@@ -153,7 +190,17 @@ void StudioApp::send_chat(const std::string& text) {
         while (cut < qa_history_.size() && !(qa_history_[cut].role == "user" && qa_history_[cut].images_png.empty())) ++cut;
         if (cut < qa_history_.size()) qa_history_.erase(qa_history_.begin() + 1, qa_history_.begin() + cut);
       }
-      qa_history_.push_back(agent::ChatMessage::user(text));
+      std::string question = text;
+      if (memory_) {  // what the user has taught that bears on this question
+        agent::MemoryContext mc = agent::memory_context(*memory_, project, text);
+        if (!mc.lines.empty()) {
+          question += "\n\n(Relevant things the user taught you:";
+          for (const auto& l : mc.lines) question += "\n- " + l;
+          question += ")";
+          memory_->note_used(mc.lesson_ids, mc.entry_ids);
+        }
+      }
+      qa_history_.push_back(agent::ChatMessage::user(question));
       agent::LoopEvents ev;
       ev.on_tool = [this](const agent::ToolCall& c, const json& res) {
         std::string args = c.arguments.dump();
@@ -169,6 +216,79 @@ void StudioApp::send_chat(const std::string& text) {
       post_chat_async("system", std::string("Question failed: ") + ex.what());
     }
     agent_busy_ = false;
+  });
+}
+
+// ---------------- learn-and-do ----------------
+
+std::string StudioApp::project_name() const { return path_ ? core::to_utf8(path_->stem()) : "untitled"; }
+
+std::vector<float> StudioApp::embed_text(const std::string& text) {
+  if (embed_disabled_) return {};
+  const std::string model = config_.get<std::string>("/memory/embedding_model"_json_pointer, "bge-m3");
+  if (model.empty()) return {};
+  try {
+    auto v = agent::VlmClient(vlm_cfg_).embed({text}, model);
+    return v.empty() ? std::vector<float>{} : v[0];
+  } catch (const std::exception& ex) {
+    embed_disabled_ = true;  // don't retry a missing model on every lookup
+    spdlog::warn("embeddings disabled for this session ({}): memory search falls back to word matching", ex.what());
+    return {};
+  }
+}
+
+void StudioApp::confirm_proposal() {
+  if (!pending_proposal_ || agent_busy_) return;
+  if (!memory_) {
+    post_chat("system", "Memory is not available, so nothing could be saved.");
+    return;
+  }
+  agent::TeachingProposal p = *pending_proposal_;
+  pending_proposal_.reset();
+  revising_ = false;
+  post_chat("system", "Saving what you taught and applying it...");
+  if (agent_thread_.joinable()) agent_thread_.join();
+  agent_busy_ = true;
+  pause_ = false;
+  agent::CapabilityReport caps = capabilities_.value_or(agent::CapabilityReport{});
+  const double threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
+  agent_thread_ = std::thread([this, p, caps, threshold, vlm = vlm_cfg_, project = project_name(), job = current_job_] {
+    try {
+      agent::VlmClient client(vlm);
+      agent::ConfirmContext ctx;
+      ctx.memory = memory_.get();
+      ctx.jobs = jobs_.get();
+      ctx.job_id = job;
+      ctx.server = mcp_.get();
+      ctx.drawings = &drawings_;
+      ctx.client = caps.online() ? &client : nullptr;
+      ctx.caps = caps;
+      ctx.project = project;
+      ctx.confidence_threshold = threshold;
+      ctx.embed = [this](const std::string& t) { return embed_text(t); };
+      ctx.log = [this](const std::string& m) {
+        try {
+          dispatcher_.call_sync([&] {
+            log(m);
+            return 0;
+          });
+        } catch (...) {
+        }
+      };
+      agent::ConfirmResult r = agent::confirm_teaching(p, ctx);
+      post_chat_async("agent", r.text());
+    } catch (const std::exception& ex) {
+      post_chat_async("system", std::string("Saving the lesson failed: ") + ex.what());
+    }
+    agent_busy_ = false;
+    try {
+      dispatcher_.call_sync([&] {
+        cache_time_ = memory_cache_time_ = -1;
+        if (path_) save_project(*path_);  // the model may have changed
+        return 0;
+      });
+    } catch (...) {
+    }
   });
 }
 
@@ -213,7 +333,8 @@ void StudioApp::start_build(bool resume) {
   agent::RunnerConfig cfg;
   cfg.max_steps_per_item = config_.get<int>("/agent/max_tool_steps_per_item"_json_pointer, 12);
   cfg.confidence_threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
-  cfg.project_name = path_ ? core::to_utf8(path_->stem()) : "untitled";
+  cfg.project_name = project_name();
+  cfg.memory = memory_.get();
   const std::int64_t job = resume ? current_job_ : 0;
   post_chat("system", resume ? std::format("Resuming build job {}...", job) : "Starting a build job: reading the sheets and planning the work...");
 
@@ -314,9 +435,41 @@ void StudioApp::draw_chat() {
 
   const float input_h = ImGui::GetTextLineHeightWithSpacing() * 3.5f;
   ImGui::BeginChild("##chatlog", ImVec2(0, -input_h), ImGuiChildFlags_None);
-  for (const auto& m : chat_) {
+  for (std::size_t i = 0; i < chat_.size(); ++i) {
+    const auto& m = chat_[i];
     if (m.role == "tool") {
       ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.6f, 1), "  > %s", m.text.c_str());
+      continue;
+    }
+    if (m.role == "proposal") {
+      // the agent's teaching summary: nothing is saved until the user confirms; only the newest card has buttons
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.17f, 0.22f, 0.30f, 1));
+      ImGui::BeginChild(ImGui::GetID((void*)(std::intptr_t)i), ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders);
+      ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.55f, 1), "agent - teaching summary");
+      ImGui::PushTextWrapPos(0);
+      ImGui::TextUnformatted(m.text.c_str());
+      ImGui::PopTextWrapPos();
+      bool is_latest = true;
+      for (std::size_t k = i + 1; k < chat_.size(); ++k) is_latest = is_latest && chat_[k].role != "proposal";
+      if (pending_proposal_ && is_latest) {
+        ImGui::BeginDisabled(agent_busy_);
+        if (ImGui::Button("Confirm and save")) confirm_proposal();
+        ImGui::SameLine();
+        if (ImGui::Button(revising_ ? "Editing..." : "Edit")) {
+          revising_ = true;
+          post_chat("system", "Tell me what to change in the summary, then Send.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reject")) {
+          pending_proposal_.reset();
+          revising_ = false;
+          post_chat("system", "Discarded: nothing was saved.");
+        }
+        ImGui::EndDisabled();
+      }
+      ImGui::EndChild();
+      ImGui::PopStyleColor();
+      ImGui::Spacing();
       continue;
     }
     ImVec4 who = m.role == "you" ? ImVec4(0.55f, 0.8f, 1, 1) : m.role == "agent" ? ImVec4(0.5f, 0.9f, 0.55f, 1) : ImVec4(1, 0.75f, 0.3f, 1);
@@ -406,7 +559,7 @@ void StudioApp::draw_uncertainties() {
   if (open_cache_.empty()) {
     ImGui::TextDisabled("No open questions.");
   } else {
-    ImGui::TextDisabled("%zu open question(s). Answering them in chat (learn-and-do) arrives with task group 9.", open_cache_.size());
+    ImGui::TextDisabled("%zu open question(s). Answer one and the agent learns from it (you confirm what it learned).", open_cache_.size());
   }
   for (const auto& u : open_cache_) {
     ImGui::PushID(int(u.id));
@@ -426,6 +579,32 @@ void StudioApp::draw_uncertainties() {
       if (ImGui::SmallButton("Show drawing")) {
         viewer_.show(sheet);
         ImGui::SetWindowFocus(kDrawings);
+      }
+    }
+    if (!u.element_ids.empty() || (!sheet.empty() && drawings_.sheets.find(sheet))) ImGui::SameLine();
+    ImGui::BeginDisabled(agent_busy_);
+    if (ImGui::SmallButton(answering_id_ == u.id ? "Answering..." : "Answer")) {
+      answering_id_ = u.id;
+      answer_buf_[0] = 0;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Dismiss") && jobs_) {
+      jobs_->resolve_uncertainty(u.id, "dismissed");
+      cache_time_ = -1;
+      log(std::format("Question #{} dismissed", u.id));
+    }
+    ImGui::EndDisabled();
+    if (answering_id_ == u.id) {
+      ImGui::SetNextItemWidth(-70);
+      bool go = ImGui::InputTextWithHint("##answer", "your answer...", answer_buf_, sizeof answer_buf_, ImGuiInputTextFlags_EnterReturnsTrue);
+      ImGui::SameLine();
+      go = ImGui::Button("Send") || go;
+      if (go && answer_buf_[0]) {
+        // Routed through chat: the agent summarises what it learned and the user confirms before anything is saved.
+        send_chat(std::format("Answer to question #{} (\"{}\"): {}", u.id, u.question, answer_buf_));
+        answering_id_ = 0;
+        answer_buf_[0] = 0;
+        ImGui::SetWindowFocus(kChat);
       }
     }
     ImGui::PopID();

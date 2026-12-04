@@ -26,6 +26,9 @@ struct ModelToolHooks {
   std::function<std::string()> project_name;
   // Elements created or updated with a confidence below this are stored as Unverified.
   double confidence_threshold = 0.0;
+  // When it returns a step id, set_properties / delete_elements may only touch elements of that step
+  // (a build work item edits its own work, never someone else's). Empty = no restriction.
+  std::function<std::string()> edit_scope;
 };
 
 // Registers: begin_step, commit_step, rollback_step, create_levels, create_grids, define_type,

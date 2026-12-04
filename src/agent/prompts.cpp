@@ -41,7 +41,12 @@ constexpr const char* kToolGuide = R"(## Working with the tools
   at_grid ["A","1"] where a column sits on a grid intersection.
 - Define each element type once with define_type before placing elements of that type.
 - After building a category, call snapshot_view and compare it with the drawing crop; fix what differs.
-- query_elements and get_model_summary tell you what already exists. Do not recreate elements.)";
+- query_elements and get_model_summary tell you what already exists. Do not recreate elements.
+- For a symbol or mark you do not recognise, call memory_lookup_image on its region (or memory_lookup_term
+  on its text): the user may have taught it before. Compare the returned crop with the drawing before you
+  rely on it.
+- When you rely on a lesson (L<id>) or memory entry (M<id>) listed below, put its id in the element's
+  evidence memory_ids, e.g. "memory_ids": ["M12"].)";
 
 }  // namespace
 

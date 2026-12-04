@@ -83,6 +83,8 @@ class VlmClient {
   ChatResponse chat(const std::vector<ChatMessage>& messages, const ChatRequestOptions& opts = {}) const;
   // Model ids served by the endpoint (GET /models). Throws VlmError.
   std::vector<std::string> list_models() const;
+  // Text embeddings (POST /embeddings) with the given model, e.g. "bge-m3". Throws VlmError.
+  std::vector<std::vector<float>> embed(const std::vector<std::string>& texts, const std::string& model) const;
 
   // Request body as sent (exposed for tests and logging).
   nlohmann::json build_request(const std::vector<ChatMessage>& messages, const ChatRequestOptions& opts) const;

@@ -349,6 +349,36 @@ TEST(JobRunner, MissingLevelsAreAskedForOnce) {
   EXPECT_NE(open[0].question.find("elevation"), std::string::npos);
 }
 
+// Live run, qwen3.5:4b: work items called set_properties on elements they had not built (a grid line).
+TEST(JobRunner, WorkItemMayOnlyEditItsOwnElements) {
+  model::Document doc;
+  mcp::McpServer server("t", "1");
+  JobToolContext ctx;
+  mcp::ModelToolHooks hooks;
+  hooks.edit_scope = [&] {
+    std::lock_guard lk(ctx.mu);
+    return ctx.item_key;
+  };
+  mcp::register_model_tools(server, doc, hooks);
+  server.call_tool("create_levels", {{"step_id", "setup"}, {"levels", {{{"name", "L1"}, {"elevation", 0}}}}});
+  json g = server.call_tool("create_grids", {{"step_id", "grids:S1"}, {"grids", {{{"label", "A"}, {"start", {0, 0}}, {"end", {0, 9000}}}}}});
+  auto grid_id = g["structuredContent"]["results"][0]["element_id"];
+  {
+    std::lock_guard lk(ctx.mu);
+    ctx.item_key = "L1:Column:S1";  // a column work item is running
+  }
+  json edit = server.call_tool("set_properties", {{"updates", {{{"element_id", grid_id}, {"data", {{"label", "Z"}}}}}}});
+  EXPECT_EQ(edit["structuredContent"]["error_count"], 1);
+  EXPECT_NE(edit["structuredContent"]["results"][0]["error"].get<std::string>().find("not built in this work item"), std::string::npos);
+  EXPECT_EQ(server.call_tool("delete_elements", {{"ids", {grid_id}}})["structuredContent"]["error_count"], 1);
+  EXPECT_EQ(std::get<model::Grid>(doc.find(grid_id.get<model::ElementId>())->data).label, "A");
+  {
+    std::lock_guard lk(ctx.mu);
+    ctx.item_key.clear();  // outside a work item (e.g. applying a confirmed lesson): allowed
+  }
+  EXPECT_EQ(server.call_tool("set_properties", {{"updates", {{{"element_id", grid_id}, {"status", "Verified"}}}}})["structuredContent"]["ok_count"], 1);
+}
+
 TEST(JobTools, RecordUncertaintyAndJobState) {
   Rig rig("mcc_job_tools.mccbim");
   auto job = rig.job_with({"Column"});

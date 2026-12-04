@@ -18,8 +18,9 @@ class DrawingViewer {
   void release();  // frees GL textures; call with the GL context current
 
   // detect_grids(sheet_id) is provided by the app (it runs the MCP tool in the background).
+  // on_region: Shift + drag selects a region of the sheet (e.g. a symbol to teach), reported in sheet points.
   void draw(const char* title, mcp::DrawingContext& ctx, const std::function<void(const std::string&)>& detect_grids,
-            bool detecting);
+            bool detecting, const std::function<void(const std::string&, const drawing::Rect&)>& on_region = {});
 
   // Shows a sheet, optionally framing and highlighting a region (evidence).
   void show(const std::string& sheet_id, std::optional<drawing::Rect> highlight = std::nullopt);
@@ -49,6 +50,8 @@ class DrawingViewer {
   char search_[128] = "";
   std::vector<drawing::TextHit> hits_;
   bool show_grids_ = true;
+  bool selecting_ = false;
+  double sel_x0_ = 0, sel_y0_ = 0;  // selection start, sheet points
   std::string error_;
 };
 

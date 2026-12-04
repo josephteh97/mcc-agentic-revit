@@ -35,6 +35,9 @@ int main(int argc, char** argv) {
     else if (a == "--probe") probe_only = true;
     else if (a == "--build") opts.build = true;
     else if (a == "--ask") opts.ask = next();
+    else if (a == "--confirm-teaching") opts.confirm_teaching = true;  // test only: skips the user's confirmation
+    else if (a == "--resume") opts.resume = true;
+    else if (a == "--memory-dir") opts.memory_dir = std::filesystem::path(next());
     else if (a == "--save-as") opts.save_as = std::filesystem::path(next());
     else if (a == "--snapshot") { opts.snapshot.emplace(); opts.snapshot->output = next(); }
     else if (a == "--level") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->level = next(); }

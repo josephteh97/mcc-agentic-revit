@@ -77,17 +77,17 @@
 
 ## 9. Learn-and-do
 
-- [ ] 9.1 Uncertainty ledger storage and tools (`record_uncertainty`, status transitions)
-- [ ] 9.2 Lesson proposal from chat corrections, with user confirmation; `data/lessons.sqlite`
-- [ ] 9.3 Apply a confirmed lesson to matching open items as undoable steps; resolve their ledger entries
-- [ ] 9.4 Lesson retrieval at plan time (scope + trigger matching); lessons panel to list/disable/delete
-- [ ] 9.5 Uncertainty panel with answer/dismiss routed through chat
-- [ ] 9.6 Visual memory dictionary: SQLite schema + PNG store in `data/memory/`, perceptual hash, bge-m3 caption embeddings
-- [ ] 9.7 MCP tools `memory_add`, `memory_lookup_term` and `memory_lookup_image` (perceptual-hash shortlist + VLM side-by-side confirm)
-- [ ] 9.8 Teaching detection + self-summary draft (rule, example crops, scope, affected elements); confirm/edit loop in chat; save only on confirmation
-- [ ] 9.9 Consult memory at plan time and before each category; write the memory entry ids used into element evidence
-- [ ] 9.10 Memory panel in the UI: browse, search, edit and delete dictionary entries and summaries
-- [ ] 9.11 Tests: a lesson fixes N items; a disabled lesson is not retrieved; a new job reuses a lesson; a taught symbol is recalled by image on a new sheet; nothing is saved before confirmation
+- [x] 9.1 Uncertainty ledger storage and tools (`record_uncertainty`, status transitions)
+- [x] 9.2 Lesson proposal from chat corrections, with user confirmation; stored in `data/memory/memory.sqlite`
+- [x] 9.3 Apply a confirmed lesson to matching open items as undoable steps; resolve their ledger entries
+- [x] 9.4 Lesson retrieval at plan time (scope + trigger matching); lessons panel to list/disable/delete
+- [x] 9.5 Uncertainty panel with answer/dismiss routed through chat
+- [x] 9.6 Visual memory dictionary: SQLite schema + PNG store in `data/memory/`, perceptual hash, bge-m3 caption embeddings
+- [x] 9.7 MCP tools `memory_add`, `memory_lookup_term` and `memory_lookup_image` (perceptual-hash shortlist + VLM side-by-side confirm)
+- [x] 9.8 Teaching detection + self-summary draft (rule, example crops, scope, affected elements); confirm/edit loop in chat; save only on confirmation
+- [x] 9.9 Consult memory at plan time and before each category; write the memory entry ids used into element evidence
+- [x] 9.10 Memory panel in the UI: browse, search, edit and delete dictionary entries and summaries
+- [x] 9.11 Tests: a lesson fixes N items; a disabled lesson is not retrieved; a new job reuses a lesson; a taught symbol is recalled by image on a new sheet; nothing is saved before confirmation
 
 ## 10. RVT conversion add-in
 

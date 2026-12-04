@@ -55,7 +55,8 @@ void DrawingViewer::fit(const drawing::Sheet& s, float w, float h) {
 }
 
 void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
-                         const std::function<void(const std::string&)>& detect_grids, bool detecting) {
+                         const std::function<void(const std::string&)>& detect_grids, bool detecting,
+                         const std::function<void(const std::string&, const drawing::Rect&)>& on_region) {
   if (!ImGui::Begin(title)) {
     ImGui::End();
     return;
@@ -126,7 +127,22 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
   }
 
   const auto now = std::chrono::steady_clock::now();
-  if (hovered) {
+  const double mouse_x = pan_x_ + (io.MousePos.x - origin.x) / zoom_, mouse_y = pan_y_ + (io.MousePos.y - origin.y) / zoom_;
+  // Shift + drag: select a region (to teach a symbol); plain drag pans.
+  if (on_region && hovered && io.KeyShift && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    selecting_ = true;
+    sel_x0_ = mouse_x;
+    sel_y0_ = mouse_y;
+  }
+  if (selecting_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    selecting_ = false;
+    drawing::Rect r{std::min(sel_x0_, mouse_x), std::min(sel_y0_, mouse_y), std::max(sel_x0_, mouse_x), std::max(sel_y0_, mouse_y)};
+    if (r[2] - r[0] > 2 && r[3] - r[1] > 2) {
+      highlight_ = r;
+      on_region(sheet_, r);
+    }
+  }
+  if (hovered && !selecting_) {
     if (io.MouseWheel != 0) {
       double mx = pan_x_ + (io.MousePos.x - origin.x) / zoom_, my = pan_y_ + (io.MousePos.y - origin.y) / zoom_;
       zoom_ = std::clamp(zoom_ * std::pow(1.2, io.MouseWheel), 0.01, 40.0);
@@ -199,6 +215,11 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
     if (h.sheet_id != sheet_) continue;
     dl->AddRect(to_screen(h.span.bbox[0] - 2, h.span.bbox[1] - 2), to_screen(h.span.bbox[2] + 2, h.span.bbox[3] + 2),
                 IM_COL32(255, 140, 0, 255), 0, 0, 2.0f);
+  }
+  if (selecting_) {
+    ImVec2 a = to_screen(sel_x0_, sel_y0_), b = to_screen(mouse_x, mouse_y);
+    dl->AddRectFilled(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), IM_COL32(0, 200, 255, 50));
+    dl->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), IM_COL32(0, 200, 255, 255), 0.0f, 0, 2.0f);
   }
   if (highlight_) {
     const auto& r = *highlight_;

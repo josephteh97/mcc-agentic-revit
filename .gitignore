@@ -20,3 +20,6 @@ vendor/grid-detector/
 imgui.ini
 data/test-plan/
 vendor/.venv-tools/
+data/memory/
+data/projects/
+data/exports/

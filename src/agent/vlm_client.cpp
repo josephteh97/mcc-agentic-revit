@@ -178,6 +178,23 @@ ChatResponse VlmClient::chat(const std::vector<ChatMessage>& messages, const Cha
   return r;
 }
 
+std::vector<std::vector<float>> VlmClient::embed(const std::vector<std::string>& texts, const std::string& model) const {
+  httplib::Client cli(endpoint_.scheme_host_port);
+  cli.set_connection_timeout(std::chrono::seconds(5));
+  cli.set_read_timeout(std::chrono::seconds(120));
+  json body = {{"model", model}, {"input", texts}};
+  auto res = cli.Post(endpoint_.path_prefix + "/embeddings", headers_for(cfg_), body.dump(), "application/json");
+  check(res, "embeddings");
+  json j = json::parse(res->body, nullptr, false);
+  if (j.is_discarded() || !j.contains("data")) throw VlmError(VlmError::Kind::Protocol, "embeddings: unexpected response");
+  std::vector<std::vector<float>> out(texts.size());
+  for (const auto& d : j["data"]) {
+    std::size_t i = d.value("index", std::size_t(0));
+    if (i < out.size()) out[i] = d.at("embedding").get<std::vector<float>>();
+  }
+  return out;
+}
+
 std::vector<std::string> VlmClient::list_models() const {
   httplib::Client cli(endpoint_.scheme_host_port);
   cli.set_connection_timeout(std::chrono::seconds(5));

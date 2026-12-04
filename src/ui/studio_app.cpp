@@ -134,6 +134,7 @@ void StudioApp::shutdown() {
   }
   if (probe_thread_.joinable()) probe_thread_.join();  // bounded by the VLM timeout
   viewer_.release();
+  release_memory_thumbs();
   if (ImGui::GetCurrentContext()) {
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -157,6 +158,12 @@ int StudioApp::run(const Options& opts) {
   drawings_.dispatcher = &dispatcher_;
   vlm_cfg_ = agent::VlmConfig::from_json(config_.raw.value("vlm", nlohmann::json::object()));
   if (opts.model_override) vlm_cfg_.model = *opts.model_override;
+  try {
+    memory_ = std::make_unique<agent::MemoryStore>(opts.memory_dir ? *opts.memory_dir
+                                                                   : config_.path("/paths/memory_dir"_json_pointer, "data/memory"));
+  } catch (const std::exception& ex) {
+    log(std::string("memory store unavailable: ") + ex.what());
+  }
   drawings_.on_change = [this] { dirty_ = true; };
   try {
     if (opts.project) open_project(*opts.project);
@@ -194,6 +201,8 @@ int StudioApp::run(const Options& opts) {
     }
     build_on_start_ = opts.build;
     ask_on_start_ = opts.ask;
+    auto_confirm_ = opts.confirm_teaching;
+    resume_on_start_ = opts.resume;
     if (opts.detect_grids && !drawings_.sheets.sheets().empty()) detect_grids_async(drawings_.sheets.sheets().front().id);
     while (!glfwWindowShouldClose(window_)) frame();
   }
@@ -267,6 +276,10 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
   mcp::ModelToolHooks hooks;
   hooks.on_change = [this] { dirty_ = true; };
   hooks.confidence_threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
+  hooks.edit_scope = [this] {
+    std::lock_guard lk(job_ctx_.mu);
+    return job_ctx_.item_key;
+  };
   hooks.project_name = [this] { return path_ ? core::to_utf8(path_->stem()) : std::string("MCC BIM Studio project"); };
   hooks.default_ifc_path = [this] {
     if (path_) return fs::path(*path_).replace_extension(".ifc");
@@ -283,6 +296,14 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
   mcp::register_model_tools(*mcp_, doc_, hooks);
   mcp::register_drawing_tools(*mcp_, drawings_);
   agent::register_job_tools(*mcp_, job_ctx_);
+  {
+    std::lock_guard lk(mem_ctx_.mu);
+    mem_ctx_.store = memory_.get();
+    mem_ctx_.drawings = &drawings_;
+    mem_ctx_.project = project_name();
+    mem_ctx_.embed = [this](const std::string& t) { return embed_text(t); };
+  }
+  agent::register_memory_tools(*mcp_, mem_ctx_);
   pipe_ =std::make_unique<mcp::PipeServer>(pipe_name, *mcp_);
   std::string err;
   int len = WideCharToMultiByte(CP_UTF8, 0, pipe_name.c_str(), -1, nullptr, 0, nullptr, nullptr);
@@ -457,6 +478,18 @@ void StudioApp::frame() {
     ask_on_start_.reset();
     send_chat(q);
   }
+  if (auto_confirm_ && pending_proposal_ && !agent_busy_) {  // test-only switch
+    auto_confirm_ = false;
+    log("TEST: confirming the teaching proposal unattended (--confirm-teaching)");
+    confirm_proposal();
+  }
+  const bool waiting_for_proposal = auto_confirm_ && ask_on_start_.has_value();
+  if (resume_on_start_ && !probing_ && capabilities_ && !agent_busy_ && !ask_on_start_ && !waiting_for_proposal &&
+      !(auto_confirm_ && pending_proposal_)) {
+    resume_on_start_ = false;
+    refresh_agent_cache(true);
+    start_build(true);
+  }
   ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplGlfw_NewFrame();
   ImGui::NewFrame();
@@ -488,12 +521,22 @@ void StudioApp::frame() {
   draw_menu();
   draw_viewport();
   draw_properties();
-  viewer_.draw(kDrawings, drawings_, [this](const std::string& id) { detect_grids_async(id); }, detecting_.load());
+  viewer_.draw(
+      kDrawings, drawings_, [this](const std::string& id) { detect_grids_async(id); }, detecting_.load(),
+      [this](const std::string& sheet, const drawing::Rect& r) {
+        // Point at a symbol to teach it: the region goes into the chat box for the user to describe.
+        std::string tag = agent::region_tag(sheet, r) + " ";
+        std::string cur = chat_input_;
+        cur += (cur.empty() || cur.back() == ' ' ? "" : " ") + tag;
+        std::snprintf(chat_input_, sizeof chat_input_, "%s", cur.c_str());
+        ImGui::SetWindowFocus(kChat);
+        log("Region added to the chat box: describe what it is, then Send.");
+      });
   draw_chat();
   refresh_agent_cache();
   draw_progress();
   draw_uncertainties();
-  draw_placeholder(kMemory, "Lessons, teaching summaries and the visual memory dictionary (task group 9).");
+  draw_memory();
   draw_log();
 
   ImGui::Render();
@@ -505,7 +548,8 @@ void StudioApp::frame() {
   glClear(GL_COLOR_BUFFER_BIT);
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   ++frame_count_;
-  if (ui_capture_ && frame_count_ > 90 && !detecting_ && !probing_ && !agent_busy_ && !build_on_start_ && !ask_on_start_) {
+  if (ui_capture_ && frame_count_ > 90 && !detecting_ && !probing_ && !agent_busy_ && !build_on_start_ && !ask_on_start_ &&
+      !resume_on_start_ && !(auto_confirm_ && pending_proposal_)) {
     std::vector<std::uint8_t> px(std::size_t(w) * h * 4), flipped(px.size());
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadBuffer(GL_BACK);

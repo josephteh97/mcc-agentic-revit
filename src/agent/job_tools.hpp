@@ -14,6 +14,7 @@ struct JobToolContext {
   JobStore* store = nullptr;
   std::int64_t job_id = 0;   // current job (0 = none)
   std::int64_t item_id = 0;  // item being worked on (0 = none, e.g. chat Q&A)
+  std::string item_key;      // its step id: while set, the agent may only edit/delete elements of this step
 };
 
 void register_job_tools(mcp::McpServer& server, JobToolContext& ctx);

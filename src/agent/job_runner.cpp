@@ -6,6 +6,7 @@
 #include <set>
 
 #include "agent/ingest.hpp"
+#include "agent/teaching.hpp"
 
 namespace mcc::agent {
 
@@ -41,7 +42,8 @@ void JobRunner::clear_step(const std::string& step_id) {
   }
 }
 
-void JobRunner::ask(const WorkItem& item, const std::string& question, const json& element_ids, const std::string& best_guess) {
+void JobRunner::ask(const WorkItem& item, const std::string& question, const json& element_ids, const std::string& best_guess,
+                    const std::string& kind) {
   for (const auto& open : store_.uncertainties(item.job_id, "open"))
     if (open.question == question) return;  // one root cause, one question
   Uncertainty u;
@@ -51,6 +53,7 @@ void JobRunner::ask(const WorkItem& item, const std::string& question, const jso
   u.element_ids = element_ids;
   u.best_guess = best_guess;
   u.evidence = item.evidence;
+  u.kind = kind;
   store_.add_uncertainty(u);
   log("  question for you: " + question);
 }
@@ -102,6 +105,7 @@ JobRunner::Outcome JobRunner::run(std::int64_t job_id, const std::atomic<bool>& 
     {
       std::lock_guard lk(tools_ctx_.mu);
       tools_ctx_.item_id = item.id;
+      tools_ctx_.item_key = item.key;
     }
     ItemOutcome out;
     try {
@@ -119,6 +123,7 @@ JobRunner::Outcome JobRunner::run(std::int64_t job_id, const std::atomic<bool>& 
     {
       std::lock_guard lk(tools_ctx_.mu);
       tools_ctx_.item_id = 0;
+      tools_ctx_.item_key.clear();
     }
     if (out.status == item_status::kPending) {  // cancelled mid-item by pause
       store_.set_item_status(item.id, item_status::kPending, out.result);
@@ -167,10 +172,48 @@ JobRunner::ItemOutcome JobRunner::execute(const WorkItem& item, const std::atomi
   if (item.kind == "grids") return run_grids(item);
   if (item.kind == "check") return run_check(item);
   if (!client_ || !caps_.online()) {
-    ask(item, std::format("'{}' needs the model, which is offline ({}).", item.title, caps_.summary()));
+    ask(item, std::format("'{}' needs the model, which is offline ({}).", item.title, caps_.summary()), json::array(), "", "blocker");
     return {item_status::kUncertain, {{"summary", "model offline"}}};
   }
   if (item.kind == "levels") {
+    // Levels the user has stated (in a confirmed lesson) are created directly: they are facts, and a
+    // small model asked to do it may not (live run: qwen3.5:4b edited a grid line instead).
+    if (cfg_.memory) {
+      std::string stated;
+      std::vector<std::int64_t> used;
+      for (const auto& l : cfg_.memory->relevant_lessons(cfg_.project_name, "level levels elevation storey")) {
+        stated += l.rule + "\n";
+        used.push_back(l.id);
+      }
+      auto facts = extract_levels(stated);
+      std::set<std::string> have;
+      for (const auto& f : facts) have.insert(f.name);
+      std::vector<std::string> needed;
+      double top_needed = -1e18;
+      for (const auto& w : store_.items(item.job_id))
+        if (!w.storey.empty() && std::find(needed.begin(), needed.end(), w.storey) == needed.end()) needed.push_back(w.storey);
+      bool covered = !needed.empty();
+      for (const auto& n : needed) {
+        auto it = std::find_if(facts.begin(), facts.end(), [&](const LevelFact& f) { return f.name == n; });
+        if (it == facts.end()) covered = false;
+        else top_needed = std::max(top_needed, it->elevation_mm);
+      }
+      const bool has_above = std::any_of(facts.begin(), facts.end(), [&](const LevelFact& f) { return f.elevation_mm > top_needed; });
+      if (covered && has_above) {
+        // levels created when the lesson was applied already exist: create only the missing ones
+        json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
+        std::set<std::string> existing;
+        for (const auto& l : summary.value("levels", json::array())) existing.insert(l.value("name", ""));
+        std::vector<LevelFact> missing;
+        for (const auto& f : facts)
+          if (!existing.contains(f.name)) missing.push_back(f);
+        if (missing.empty()) return {item_status::kDone, {{"summary", "the levels you gave already exist"}}};
+        clear_step(item.key);
+        std::string done = create_stated_levels(server_, missing, item.key, "as the user taught (lessons " + json(used).dump() + ")");
+        cfg_.memory->note_used(used, {});
+        return {item_status::kDone, {{"summary", done + " (from what you taught)"}}};
+      }
+    }
     ItemOutcome out = run_agent_item(item, level_instructions(item), pause);
     if (out.status == item_status::kPending) return out;
     // Whatever the model said, the item is only done if the levels exist now.
@@ -197,7 +240,7 @@ JobRunner::ItemOutcome JobRunner::execute(const WorkItem& item, const std::atomi
   std::string blocker;
   std::string instr = element_instructions(item, &blocker);
   if (!blocker.empty()) {
-    ask(item, blocker);
+    ask(item, blocker, json::array(), "", "blocker");
     return {item_status::kUncertain, {{"summary", blocker}}};
   }
   return run_agent_item(item, instr, pause);
@@ -339,6 +382,17 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
   pc.mode = caps_.mode;
   pc.project_name = cfg_.project_name;
   pc.lessons = cfg_.lessons;
+  if (cfg_.memory) {
+    // what the user has taught that bears on this item
+    std::string context = item.title + " " + item.category + " " + item.storey + " " + item.sheet_id + " " + instructions;
+    MemoryContext mc = memory_context(*cfg_.memory, cfg_.project_name, context);
+    pc.lessons.insert(pc.lessons.end(), mc.lines.begin(), mc.lines.end());
+    if (!mc.lines.empty()) {
+      cfg_.memory->note_used(mc.lesson_ids, mc.entry_ids);
+      log(std::format("    using {} lesson(s) and {} memory entr{} the user taught", mc.lesson_ids.size(), mc.entry_ids.size(),
+                      mc.entry_ids.size() == 1 ? "y" : "ies"));
+    }
+  }
   pc.confidence_threshold = cfg_.confidence_threshold;
   json tools = loop.tools_for(Purpose::Build);
   pc.mcp_tools = tools;
