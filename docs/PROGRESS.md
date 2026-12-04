@@ -29,9 +29,10 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 10 | RVT conversion: C# Revit 2023 add-in (pipe + ExternalEvent, IFC open, SaveAs, category counts), `export_rvt` tool + File menu + `--export-rvt`, single-Revit-2023 guard, Generic-Model flag → uncertainty, `addin/build_and_deploy.ps1` | done; installed, live round trip passed |
 | 12 | Screenshot-guided edits (design D12, `specs/screenshot-guided-edits`) | done (external-screenshot path not yet run against a real model) |
 | 3.5 | View cube in the 3D viewport (design D13, added 2026-12-04 at the user's request) + named views in `snapshot_view` | done |
+| 13 | Incomplete drawings: build on guesses, ask once, **Assumed** status (design D14) | done; head-to-head run 2026-12-04 |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **115 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+Tests: **118 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
 needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
@@ -97,6 +98,36 @@ name) to turn the camera (eased 0.35 s, the model re-centred); drag the cube to 
 compass ring with N (= Back, +Y). Names and angles live in `src/core/named_view.*`, shared with `snapshot_view`'s new
 `view` argument (and `--snapshot --view`). Checked: front snapshot and a `--start-view top-front-left` UI capture
 (TOP/LEFT/FRONT faces, W/S on the ring). Clicking was not driven by a test (no input automation); try it by hand.
+
+## Incomplete drawings (group 13, design D14)
+
+- Statuses: Verified · Unverified (orange: a guess waiting for the user) · **Assumed** (purple: a guess the user could
+  not confirm). The confidence threshold only demotes Verified to Unverified.
+- Levels item: when the model can't create the levels, the runner creates them from `agent.assumed_storey_height_mm`
+  (4000; spaced from known levels with the same prefix), Unverified 0.3, evidence `assumed`, asks **one** question that
+  names the guesses, and the build continues. An answer ("L2 is at 4500 mm") corrects existing levels in place
+  (`create_stated_levels`) and they become Verified.
+- "Can't answer" (button, or a reply such as "I don't know" / "not available" with no digits) marks the question's
+  elements Assumed (step `assume-<id>`) and resolves it as `unanswerable`.
+
+## Head-to-head, 2026-12-04 (MRS sheet, 32k context, fresh memory, build → answer L2 4500 / L3 9000 → resume)
+
+| | Gemma-SEA-LION 4B VL q8_0 | qwen3.5:4b |
+|---|---|---|
+| Time | 31 + 24 min | 60 min (stopped at the limit) + 22 min |
+| Levels | created L2 **550**, RF **750** itself, *Verified, no evidence* (wrong); answer corrected L2, added L3 | failed (12 rounds) → runner assumed L2 4000 / L3 8000 + one question; answer corrected both |
+| Grid | 7 V × 4 H | 7 V × 4 H |
+| Columns / beams / slabs | 0: tries the build tools but with bad arguments (`place_columns` written as text, `define_type` without `types`); defined 11 slab types then stopped | 0: never calls a build tool; loops `search_text` until the 12-round limit |
+| Walls | "no walls on this sheet" (recorded, reasonable) | 12-round limit |
+| Other | one Ollama timeout (resumed cleanly) | — |
+| Result | 2 done, 7 skipped, 1 uncertain | 2 done, 4 skipped, 4 uncertain |
+
+Neither 4B model builds the frame. Gemma is closer (it attempts the build tools); qwen only searches. The D14 path
+worked as designed for qwen (assumed levels, one question, in-place correction). Gaps found:
+1. A model can claim **Verified with no evidence** (Gemma's L2 550 / RF 750 at confidence 1.0). Fix: demote to Unverified.
+2. A tool call written as text in the final reply (Gemma) ends the item as "skipped". Fix: parse it, or nudge once.
+3. A final reply that announces more work ("Now let's create the slabs") ends the item. Fix: nudge to continue.
+4. Searching without building (qwen): give the item the evidence it needs up front (grid intersections, schedule text).
 
 ## Live findings with the earlier placeholder model `qwen3.5:4b`
 
@@ -170,5 +201,6 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
 
 ## Next
 
+- Fix the head-to-head gaps 1–4 above, then rerun Gemma on MRS.
 - Group 11: end-to-end validation (CR301 eval set, SEA-LION run, 11.5 on a real model).
 - Task 0.4 still needs the user's OK.

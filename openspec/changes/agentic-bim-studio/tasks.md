@@ -115,7 +115,7 @@
 - [x] 13.2 Missing levels: the runner creates them at an assumed storey height (`agent.assumed_storey_height_mm`, default 4000) as Unverified with a question, and the build continues
 - [x] 13.3 A confirmed answer updates existing levels/elements (set_properties) instead of failing on "already exists"; they become Verified
 - [x] 13.4 "Can't answer" (Uncertainties panel button, "I don't know" answers): ledger `unanswerable`, linked elements Assumed; report lists Assumed elements
-- [ ] 13.5 Tests and a live MRS run; then the head-to-head of qwen3.5:4b and Gemma-SEA-LION 4B VL on the same sheet with a 32k context
+- [x] 13.5 Tests and a live MRS run; then the head-to-head of qwen3.5:4b and Gemma-SEA-LION 4B VL on the same sheet with a 32k context
 
 ## 11. End-to-end validation
 
