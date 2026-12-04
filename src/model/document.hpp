@@ -37,6 +37,8 @@ class Document {
   const Level* find_level(const std::string& name) const;
   std::vector<const Element*> elements(std::optional<Category> filter = std::nullopt) const;
   std::size_t size() const { return elements_.size(); }
+  // Increments on every change (including undo/redo/restore); lets views know when to rebuild.
+  std::uint64_t revision() const { return revision_; }
 
   // ---- persistence support ----
   // Replaces the whole state (no undo history). Used when loading a project file.
@@ -75,6 +77,7 @@ class Document {
   std::map<std::string, ElementType> types_;
   std::map<std::pair<std::string, std::string>, ElementId> key_index_;
   ElementId next_id_ = 1;
+  std::uint64_t revision_ = 0;
   std::optional<Step> open_;
   std::vector<Step> undo_, redo_;
 };

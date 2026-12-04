@@ -1,0 +1,472 @@
+#include "ui/studio_app.hpp"
+
+#include <glad/glad.h>
+// glad must precede GLFW
+#include <GLFW/glfw3.h>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
+#include <imgui_internal.h>
+
+#include <windows.h>
+#include <commdlg.h>
+
+#include <format>
+#include <set>
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+
+#include "app/version.hpp"
+#include "model/demo.hpp"
+#include "model/geometry.hpp"
+#include "model/project_file.hpp"
+#include "model/serialize.hpp"
+
+namespace mcc::ui {
+
+namespace fs = std::filesystem;
+using model::Category;
+
+namespace {
+
+constexpr const char* kViewport = "3D View";
+constexpr const char* kProperties = "Properties";
+constexpr const char* kDrawings = "Drawings";
+constexpr const char* kChat = "Chat";
+constexpr const char* kProgress = "Progress";
+constexpr const char* kUncertain = "Uncertainties";
+constexpr const char* kMemory = "Memory";
+constexpr const char* kLog = "Log";
+
+std::optional<fs::path> file_dialog(bool save) {
+  wchar_t buf[MAX_PATH] = L"";
+  OPENFILENAMEW ofn{};
+  ofn.lStructSize = sizeof ofn;
+  ofn.lpstrFilter = L"MCC BIM project (*.mccbim)\0*.mccbim\0All files\0*.*\0";
+  ofn.lpstrFile = buf;
+  ofn.nMaxFile = MAX_PATH;
+  ofn.lpstrDefExt = L"mccbim";
+  ofn.Flags = OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+  BOOL ok = save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
+  if (!ok) return std::nullopt;
+  return fs::path(buf);
+}
+
+const char* level_of(const model::Element& e) {
+  if (auto* c = std::get_if<model::Column>(&e.data)) return c->base_level.c_str();
+  if (auto* b = std::get_if<model::Beam>(&e.data)) return b->level.c_str();
+  if (auto* s = std::get_if<model::Slab>(&e.data)) return s->level.c_str();
+  if (auto* w = std::get_if<model::Wall>(&e.data)) return w->base_level.c_str();
+  return "";
+}
+
+}  // namespace
+
+// ---------------- lifecycle ----------------
+
+bool StudioApp::init_window(bool visible) {
+  if (!glfwInit()) return false;
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+  glfwWindowHint(GLFW_VISIBLE, visible ? GLFW_TRUE : GLFW_FALSE);
+  glfwWindowHint(GLFW_MAXIMIZED, visible ? GLFW_TRUE : GLFW_FALSE);
+  window_ = glfwCreateWindow(1600, 950, std::format("MCC BIM Studio {}", version()).c_str(), nullptr, nullptr);
+  if (!window_) return false;
+  glfwMakeContextCurrent(window_);
+  glfwSwapInterval(1);
+  if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) return false;
+
+  std::string err;
+  if (!renderer_.init(&err)) {
+    spdlog::error("renderer init failed: {}", err);
+    return false;
+  }
+  if (visible) {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::StyleColorsDark();
+    ImGui_ImplGlfw_InitForOpenGL(window_, true);
+    ImGui_ImplOpenGL3_Init("#version 330 core");
+  }
+  return true;
+}
+
+void StudioApp::shutdown() {
+  if (ImGui::GetCurrentContext()) {
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+  }
+  renderer_.shutdown();
+  viewport_target_.release();
+  if (window_) glfwDestroyWindow(window_);
+  glfwTerminate();
+}
+
+int StudioApp::run(const Options& opts) {
+  const bool headless = opts.snapshot.has_value();
+  if (!init_window(!headless)) {
+    spdlog::error("could not create an OpenGL 3.3 window");
+    return 2;
+  }
+  try {
+    if (opts.project) open_project(*opts.project);
+    if (opts.demo) {
+      model::build_demo_storey(doc_);
+      dirty_ = true;
+      log("Built demo storey");
+    }
+  } catch (const std::exception& ex) {
+    spdlog::error("{}", ex.what());
+    shutdown();
+    return 1;
+  }
+
+  int rc = 0;
+  if (headless) {
+    std::string err;
+    if (!snapshot(*opts.snapshot, &err)) {
+      spdlog::error("snapshot failed: {}", err);
+      rc = 1;
+    } else {
+      spdlog::info("snapshot written: {}", opts.snapshot->output.string());
+    }
+  } else {
+    while (!glfwWindowShouldClose(window_)) frame();
+  }
+  shutdown();
+  return rc;
+}
+
+void StudioApp::log(std::string msg) {
+  spdlog::info("{}", msg);
+  log_.push_back(std::move(msg));
+  while (log_.size() > 500) log_.pop_front();
+}
+
+void StudioApp::sync_scene() {
+  if (doc_.revision() == uploaded_revision_) return;
+  auto scene = model::build_scene(doc_);
+  for (const auto& w : scene.warnings) log("geometry: " + w);
+  renderer_.upload(scene);
+  uploaded_revision_ = doc_.revision();
+  if (render_opts_.selected && !doc_.find(render_opts_.selected)) render_opts_.selected = 0;
+}
+
+bool StudioApp::snapshot(const SnapshotRequest& req, std::string* error) {
+  sync_scene();
+  OrbitCamera cam = camera_;
+  cam.plan = req.plan;
+  RenderOptions ro;
+  ro.level_filter = req.level;
+  // Fit to what is visible.
+  model::Aabb box;
+  for (const auto& m : renderer_.scene().meshes)
+    if (renderer_.visible(m, ro)) {
+      box.add(m.bounds.min);
+      box.add(m.bounds.max);
+    }
+  for (const auto& g : renderer_.scene().grids) {
+    box.add(g.a);
+    box.add(g.b);
+  }
+  if (!box.valid()) {
+    if (error) *error = "nothing to render";
+    return false;
+  }
+  cam.fit(box);
+  RenderTarget target;
+  target.resize(req.width, req.height);
+  target.bind();
+  renderer_.render(cam, req.width, req.height, ro);
+  auto px = target.read_rgba();
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (!write_png(req.output.string(), req.width, req.height, px)) {
+    if (error) *error = "could not write " + req.output.string();
+    return false;
+  }
+  return true;
+}
+
+// ---------------- file ----------------
+
+void StudioApp::new_project() {
+  doc_ = model::Document{};
+  path_.reset();
+  dirty_ = false;
+  fit_pending_ = true;
+  render_opts_ = {};
+  log("New project");
+}
+
+void StudioApp::open_project(const fs::path& p) {
+  model::Document d;
+  model::ProjectFile(p).load(d);
+  doc_ = std::move(d);
+  path_ = p;
+  dirty_ = false;
+  fit_pending_ = true;
+  render_opts_ = {};
+  log(std::format("Opened {} ({} elements)", p.string(), doc_.size()));
+}
+
+void StudioApp::save_project(const fs::path& p) {
+  model::ProjectFile(p).save(doc_);
+  path_ = p;
+  dirty_ = false;
+  log("Saved " + p.string());
+}
+
+// ---------------- frame ----------------
+
+void StudioApp::frame() {
+  glfwPollEvents();
+  sync_scene();
+  ImGui_ImplOpenGL3_NewFrame();
+  ImGui_ImplGlfw_NewFrame();
+  ImGui::NewFrame();
+
+  ImGuiID dock = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+  if (!layout_built_) {
+    layout_built_ = true;
+    if (!ImGui::DockBuilderGetNode(dock) || ImGui::DockBuilderGetNode(dock)->IsLeafNode()) {
+      ImGui::DockBuilderRemoveNode(dock);
+      ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
+      ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->WorkSize);
+      ImGuiID left, right, center, bottom, right_bottom;
+      ImGui::DockBuilderSplitNode(dock, ImGuiDir_Left, 0.30f, &left, &center);
+      ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, &right, &center);
+      ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.22f, &bottom, &center);
+      ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.45f, &right_bottom, &right);
+      ImGui::DockBuilderDockWindow(kDrawings, left);
+      ImGui::DockBuilderDockWindow(kViewport, center);
+      ImGui::DockBuilderDockWindow(kChat, right);
+      ImGui::DockBuilderDockWindow(kMemory, right);
+      ImGui::DockBuilderDockWindow(kProperties, right_bottom);
+      ImGui::DockBuilderDockWindow(kUncertain, right_bottom);
+      ImGui::DockBuilderDockWindow(kProgress, bottom);
+      ImGui::DockBuilderDockWindow(kLog, bottom);
+      ImGui::DockBuilderFinish(dock);
+    }
+  }
+
+  draw_menu();
+  draw_viewport();
+  draw_properties();
+  draw_placeholder(kDrawings, "Drawing viewer: PDF sheets with grid and evidence overlays (task group 5).");
+  draw_placeholder(kChat, "Chat with the SEA-LION agent (task groups 7-8).");
+  draw_placeholder(kProgress, "Job queue progress per storey and category (task group 8).");
+  draw_placeholder(kUncertain, "Open uncertainties to answer or dismiss (task group 9).");
+  draw_placeholder(kMemory, "Lessons, teaching summaries and the visual memory dictionary (task group 9).");
+  draw_log();
+
+  ImGui::Render();
+  int w, h;
+  glfwGetFramebufferSize(window_, &w, &h);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, w, h);
+  glClearColor(0.1f, 0.1f, 0.11f, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+  glfwSwapBuffers(window_);
+
+  std::string title = std::format("MCC BIM Studio {} - {}{}", version(),
+                                  path_ ? path_->filename().string() : std::string("untitled"), dirty_ ? " *" : "");
+  glfwSetWindowTitle(window_, title.c_str());
+}
+
+void StudioApp::draw_menu() {
+  ImGuiIO& io = ImGui::GetIO();
+  bool ctrl = io.KeyCtrl;
+  auto guarded = [&](auto&& fn) {
+    try {
+      fn();
+    } catch (const std::exception& ex) {
+      log(std::string("error: ") + ex.what());
+    }
+  };
+  auto undo = [&] { if (doc_.can_undo()) { doc_.undo(); dirty_ = true; } };
+  auto redo = [&] { if (doc_.can_redo()) { doc_.redo(); dirty_ = true; } };
+  if (!io.WantTextInput) {
+    if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Z)) guarded(undo);
+    if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Y)) guarded(redo);
+    if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S)) guarded([&] {
+      if (path_) save_project(*path_);
+      else if (auto p = file_dialog(true)) save_project(*p);
+    });
+  }
+
+  if (!ImGui::BeginMainMenuBar()) return;
+  if (ImGui::BeginMenu("File")) {
+    if (ImGui::MenuItem("New")) new_project();
+    if (ImGui::MenuItem("Open...")) guarded([&] { if (auto p = file_dialog(false)) open_project(*p); });
+    if (ImGui::MenuItem("Save", "Ctrl+S")) guarded([&] {
+      if (path_) save_project(*path_);
+      else if (auto p = file_dialog(true)) save_project(*p);
+    });
+    if (ImGui::MenuItem("Save As...")) guarded([&] { if (auto p = file_dialog(true)) save_project(*p); });
+    ImGui::Separator();
+    if (ImGui::MenuItem("Exit")) glfwSetWindowShouldClose(window_, 1);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Edit")) {
+    if (ImGui::MenuItem("Undo step", "Ctrl+Z", false, doc_.can_undo())) guarded(undo);
+    if (ImGui::MenuItem("Redo step", "Ctrl+Y", false, doc_.can_redo())) guarded(redo);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("View")) {
+    if (ImGui::MenuItem("Fit to model", "F")) fit_pending_ = true;
+    ImGui::MenuItem("Plan view", nullptr, &camera_.plan);
+    ImGui::MenuItem("Show grids", nullptr, &render_opts_.show_grids);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Demo")) {
+    if (ImGui::MenuItem("Build sample storey")) guarded([&] {
+      model::build_demo_storey(doc_);
+      dirty_ = true;
+      fit_pending_ = true;
+      log("Built demo storey");
+    });
+    ImGui::EndMenu();
+  }
+  ImGui::TextDisabled("  |  %zu elements", doc_.size());
+  ImGui::EndMainMenuBar();
+}
+
+void StudioApp::draw_viewport() {
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  bool open = ImGui::Begin(kViewport);
+  ImGui::PopStyleVar();
+  if (!open) {
+    ImGui::End();
+    return;
+  }
+
+  // toolbar
+  ImGui::SetCursorPos(ImVec2(8, ImGui::GetCursorPosY() + 4));
+  std::set<std::pair<double, std::string>> levels;
+  for (const auto* e : doc_.elements(Category::Level)) {
+    const auto& l = std::get<model::Level>(e->data);
+    levels.insert({l.elevation, l.name});
+  }
+  ImGui::SetNextItemWidth(140);
+  if (ImGui::BeginCombo("Level", render_opts_.level_filter.empty() ? "All levels" : render_opts_.level_filter.c_str())) {
+    if (ImGui::Selectable("All levels", render_opts_.level_filter.empty())) render_opts_.level_filter.clear();
+    for (const auto& [_, name] : levels)
+      if (ImGui::Selectable(name.c_str(), render_opts_.level_filter == name)) render_opts_.level_filter = name;
+    ImGui::EndCombo();
+  }
+  ImGui::SameLine();
+  ImGui::Checkbox("Plan", &camera_.plan);
+  ImGui::SameLine();
+  if (ImGui::Button("Fit")) fit_pending_ = true;
+  ImGui::SameLine();
+  ImGui::TextDisabled("orange = Unverified   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select");
+
+  ImVec2 avail = ImGui::GetContentRegionAvail();
+  int w = std::max(int(avail.x), 1), h = std::max(int(avail.y), 1);
+  if (fit_pending_) {
+    camera_.fit(renderer_.scene().bounds);
+    fit_pending_ = false;
+  }
+  viewport_target_.resize(w, h);
+  viewport_target_.bind();
+  renderer_.render(camera_, w, h, render_opts_);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+  ImVec2 origin = ImGui::GetCursorScreenPos();
+  ImGui::Image(ImTextureRef(ImTextureID(std::uintptr_t(viewport_target_.texture()))), ImVec2(float(w), float(h)),
+               ImVec2(0, 1), ImVec2(1, 0));
+
+  // grid labels
+  if (render_opts_.show_grids) {
+    glm::mat4 vp = camera_.projection(float(w) / float(h)) * camera_.view();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (const auto& g : renderer_.scene().grids)
+      for (const auto& p : {g.a, g.b}) {
+        glm::vec4 c = vp * glm::vec4(p.x, p.y, p.z, 1);
+        if (c.w <= 0) continue;
+        float sx = origin.x + (c.x / c.w * 0.5f + 0.5f) * w, sy = origin.y + (1 - (c.y / c.w * 0.5f + 0.5f)) * h;
+        dl->AddCircleFilled(ImVec2(sx, sy), 11, IM_COL32(40, 40, 45, 220));
+        dl->AddCircle(ImVec2(sx, sy), 11, IM_COL32(240, 90, 90, 255));
+        ImVec2 ts = ImGui::CalcTextSize(g.label.c_str());
+        dl->AddText(ImVec2(sx - ts.x / 2, sy - ts.y / 2), IM_COL32(255, 255, 255, 255), g.label.c_str());
+      }
+  }
+
+  // interaction
+  if (ImGui::IsItemHovered()) {
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.MouseWheel != 0) camera_.zoom(io.MouseWheel);
+    if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) camera_.orbit(io.MouseDelta.x, io.MouseDelta.y);
+    if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+      camera_.pan(io.MouseDelta.x, io.MouseDelta.y, float(h));
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0).x == 0 &&
+        ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0).y == 0) {
+      float nx = (io.MousePos.x - origin.x) / w * 2 - 1, ny = 1 - (io.MousePos.y - origin.y) / h * 2;
+      auto hit = renderer_.pick(camera_.ray(nx, ny, float(w) / float(h)), render_opts_);
+      render_opts_.selected = hit.value_or(0);
+    }
+    if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F)) fit_pending_ = true;
+  }
+  ImGui::End();
+}
+
+void StudioApp::draw_properties() {
+  if (!ImGui::Begin(kProperties)) {
+    ImGui::End();
+    return;
+  }
+  const model::Element* e = render_opts_.selected ? doc_.find(render_opts_.selected) : nullptr;
+  if (!e) {
+    ImGui::TextDisabled("Select an element in the 3D view.");
+    ImGui::End();
+    return;
+  }
+  ImGui::Text("%s  #%llu", model::to_string(e->category()), static_cast<unsigned long long>(e->id));
+  ImGui::TextDisabled("key: %s   level: %s", e->key.c_str(), level_of(*e));
+  ImGui::SeparatorText("Data");
+  ImGui::TextUnformatted(nlohmann::json(e->data).dump(2).c_str());
+  ImGui::SeparatorText("Provenance");
+  const auto& p = e->provenance;
+  bool unverified = p.status == model::Status::Unverified;
+  ImGui::TextColored(unverified ? ImVec4(1, 0.6f, 0.2f, 1) : ImVec4(0.5f, 0.9f, 0.5f, 1), "%s",
+                     model::to_string(p.status));
+  ImGui::SameLine();
+  ImGui::Text("confidence %.2f   step %s", p.confidence, p.step_id.c_str());
+  if (p.evidence.empty()) ImGui::TextDisabled("No evidence recorded.");
+  for (std::size_t i = 0; i < p.evidence.size(); ++i) {
+    const auto& ev = p.evidence[i];
+    ImGui::PushID(int(i));
+    ImGui::BulletText("%s: \"%s\"", ev.sheet_id.c_str(), ev.quote.c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Show in drawing")) log("Drawing viewer arrives in task group 5 (" + ev.sheet_id + ")");
+    if (!ev.memory_ids.empty()) {
+      std::string ids;
+      for (const auto& m : ev.memory_ids) ids += (ids.empty() ? "" : ", ") + m;
+      ImGui::TextDisabled("    memory used: %s", ids.c_str());
+    }
+    ImGui::PopID();
+  }
+  ImGui::End();
+}
+
+void StudioApp::draw_placeholder(const char* title, const char* text) {
+  if (ImGui::Begin(title)) ImGui::TextWrapped("%s", text);
+  ImGui::End();
+}
+
+void StudioApp::draw_log() {
+  if (ImGui::Begin(kLog)) {
+    for (const auto& line : log_) ImGui::TextUnformatted(line.c_str());
+    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
+  }
+  ImGui::End();
+}
+
+}  // namespace mcc::ui

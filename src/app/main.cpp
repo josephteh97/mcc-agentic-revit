@@ -1,9 +1,43 @@
-// MCC BIM Studio entry point. The UI shell lands in task group 3.
+// MCC BIM Studio entry point.
+//   MccBimStudio.exe [project.mccbim] [--demo]
+//   MccBimStudio.exe [project.mccbim] [--demo] --snapshot out.png [--level L2] [--plan] [--size 1600x1000]
+#include <cstdio>
+#include <string>
+
 #include <spdlog/spdlog.h>
 
 #include "app/version.hpp"
+#include "ui/studio_app.hpp"
 
-int main() {
+int main(int argc, char** argv) {
+  mcc::ui::StudioApp::Options opts;
+  for (int i = 1; i < argc; ++i) {
+    std::string a = argv[i];
+    auto next = [&]() -> std::string {
+      if (i + 1 >= argc) {
+        spdlog::error("{} needs a value", a);
+        std::exit(64);
+      }
+      return argv[++i];
+    };
+    if (a == "--demo") opts.demo = true;
+    else if (a == "--snapshot") { opts.snapshot.emplace(); opts.snapshot->output = next(); }
+    else if (a == "--level") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->level = next(); }
+    else if (a == "--plan") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->plan = true; }
+    else if (a == "--size") {
+      if (!opts.snapshot) opts.snapshot.emplace();
+      if (std::sscanf(next().c_str(), "%dx%d", &opts.snapshot->width, &opts.snapshot->height) != 2) {
+        spdlog::error("--size expects WxH");
+        return 64;
+      }
+    } else if (a == "--version") { std::printf("%s\n", std::string(mcc::version()).c_str()); return 0; }
+    else if (!a.starts_with("--")) opts.project = a;
+    else { spdlog::error("unknown option {}", a); return 64; }
+  }
+  if (opts.snapshot && opts.snapshot->output.empty()) {
+    spdlog::error("--level/--plan/--size need --snapshot PATH");
+    return 64;
+  }
   spdlog::info("MCC BIM Studio {}", mcc::version());
-  return 0;
+  return mcc::ui::StudioApp{}.run(opts);
 }

@@ -21,6 +21,7 @@ find_package(glad CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 find_package(GTest CONFIG REQUIRED)
+find_package(Stb REQUIRED)
 
 include(FetchPdfium)
 
@@ -35,7 +36,8 @@ target_link_libraries(mcc_core PUBLIC
 # ---- desktop application ----
 file(GLOB_RECURSE MCC_UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp)
 add_executable(mcc_studio src/app/main.cpp ${MCC_UI_SOURCES})
-target_link_libraries(mcc_studio PRIVATE mcc_core glfw glad::glad imgui::imgui)
+target_link_libraries(mcc_studio PRIVATE mcc_core glfw glad::glad imgui::imgui comdlg32)
+target_include_directories(mcc_studio PRIVATE ${Stb_INCLUDE_DIR})
 set_target_properties(mcc_studio PROPERTIES OUTPUT_NAME "MccBimStudio")
 pdfium_copy_runtime(mcc_studio)
 

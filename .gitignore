@@ -17,3 +17,4 @@ data/*.sqlite
 *.mccbim
 vendor/.venv-grid/
 vendor/grid-detector/
+imgui.ini

@@ -21,7 +21,7 @@ void Document::define_type(const ElementType& t) {
   if (auto it = types_.find(t.name); it != types_.end()) before = it->second;
   if (before && *before == t) return;
   open_->types.push_back({t.name, before, t});
-  types_[t.name] = t;
+  put_type(t.name, t);
 }
 
 const ElementType* Document::find_type(const std::string& name) const {
@@ -193,6 +193,7 @@ std::vector<const Element*> Document::elements(std::optional<Category> filter) c
 // ---------------- change log ----------------
 
 void Document::put(ElementId id, const std::optional<Element>& e) {
+  ++revision_;
   if (auto it = elements_.find(id); it != elements_.end()) {
     key_index_.erase({it->second.provenance.step_id, it->second.key});
     elements_.erase(it);
@@ -205,6 +206,7 @@ void Document::put(ElementId id, const std::optional<Element>& e) {
 }
 
 void Document::put_type(const std::string& name, const std::optional<ElementType>& t) {
+  ++revision_;
   if (t) types_[name] = *t;
   else types_.erase(name);
 }
@@ -227,6 +229,7 @@ void Document::reapply(const Step& s) {
 void Document::restore(std::map<std::string, ElementType> types, std::vector<Element> elements) {
   if (open_) throw ModelError("cannot restore while a step is open");
   types_ = std::move(types);
+  ++revision_;
   elements_.clear();
   key_index_.clear();
   undo_.clear();

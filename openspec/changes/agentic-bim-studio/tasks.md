@@ -1,7 +1,7 @@
 ## 0. Toolchain prerequisites (user-installed)
 
 - [x] 0.1 Install Visual Studio 2022 Build Tools with "Desktop development with C++" and the ".NET Framework 4.8 targeting pack"
-- [x] 0.2 Install CMake (≥ 3.27) and vcpkg; set `VCPKG_ROOT` (installed at `%USERPROFILE%cpkg`, tag 2026.10.16)
+- [x] 0.2 Install CMake (≥ 3.27) and vcpkg; set `VCPKG_ROOT` (installed at `%USERPROFILE%\vcpkg`, tag 2026.10.16)
 - [x] 0.3 Confirm `cl`, `cmake`, `vcpkg`, `dotnet`, `python` and `ollama` resolve from a Developer PowerShell
 - [ ] 0.4 With user confirmation, rename the stale `%APPDATA%\Autodesk\Revit\Addins\2023\RevitService.addin` to `.disabled`
 
@@ -25,10 +25,10 @@
 
 ## 3. UI shell and viewport
 
-- [ ] 3.1 GLFW + OpenGL 3.3 + ImGui docking main window with the default panel layout
-- [ ] 3.2 3D viewport: extrusion mesh generation, orbit/pan/zoom camera, level filter, picking, Unverified styling
-- [ ] 3.3 Properties panel with provenance and a link to evidence
-- [ ] 3.4 Offscreen render for `snapshot_view` (PNG of plan or 3D view per level)
+- [x] 3.1 GLFW + OpenGL 3.3 + ImGui docking main window with the default panel layout
+- [x] 3.2 3D viewport: extrusion mesh generation, orbit/pan/zoom camera, level filter, picking, Unverified styling
+- [x] 3.3 Properties panel with provenance and a link to evidence
+- [x] 3.4 Offscreen render for `snapshot_view` (PNG of plan or 3D view per level)
 
 ## 4. Embedded MCP
 
