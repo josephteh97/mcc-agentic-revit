@@ -17,6 +17,10 @@
     "python": "vendor/.venv-grid/Scripts/python.exe",
     "script": "scripts/grid_detect_json.py"
   },
+  "revit": {
+    "converter_pipe": "\\\\.\\pipe\\mcc-rvt-converter",
+    "timeout_s": 1800
+  },
   "paths": {
     "memory_dir": "data/memory"
   },

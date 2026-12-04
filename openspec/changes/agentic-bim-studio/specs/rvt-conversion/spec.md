@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Optional Revit IFC-to-RVT converter
-An optional C# Revit 2023 add-in (`MccRvtConverter`) SHALL accept conversion requests over a local named pipe, open the given IFC file in Revit using the configured template and import options, and save it as `.rvt`. All Revit API work SHALL run on Revit's main thread through an ExternalEvent.
+An optional C# Revit 2023 add-in (`MccRvtConverter`) SHALL accept conversion requests over a local named pipe, open the given IFC file in Revit using Revit's configured IFC import template and category mapping (reported back with the result), and save it as `.rvt`. All Revit API work SHALL run on Revit's main thread through an ExternalEvent.
 
 #### Scenario: Convert to RVT
 - **WHEN** `export_rvt` is called and Revit 2023 is running with the add-in loaded

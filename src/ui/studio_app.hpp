@@ -24,6 +24,7 @@
 
 #include "mcp/dispatcher.hpp"
 #include "mcp/pipe_server.hpp"
+#include "mcp/rvt_tools.hpp"
 #include "mcp/server.hpp"
 #include "model/document.hpp"
 #include "ui/camera.hpp"
@@ -58,6 +59,7 @@ class StudioApp {
     bool resume = false;                           // resume the project's build job once idle
     std::optional<std::filesystem::path> memory_dir;  // memory store folder instead of config paths.memory_dir
     std::optional<std::filesystem::path> save_as;  // project path for the session (created if missing)
+    std::optional<std::filesystem::path> export_rvt;  // convert to this .rvt through Revit 2023 once started
   };
 
   int run(const Options& opts);
@@ -77,6 +79,8 @@ class StudioApp {
   void add_drawings(const std::vector<std::filesystem::path>& files);
   void detect_grids_async(const std::string& sheet_id);
   void probe_agent_async();
+  void export_rvt_async(const std::filesystem::path& rvt);
+  void record_rvt_mismatch(const std::vector<std::string>& flags, const nlohmann::json& result);  // any thread
 
   // agent work (agent_panels.cpp)
   void open_job_store();
@@ -132,6 +136,10 @@ class StudioApp {
   DrawingViewer viewer_;
   std::thread detect_thread_;
   std::atomic<bool> detecting_{false};
+  mcp::RvtToolContext rvt_ctx_;
+  std::thread rvt_thread_;
+  std::atomic<bool> rvt_busy_{false};
+  std::atomic<bool> rvt_cancel_{false};
   std::optional<std::filesystem::path> ui_capture_;
   int frame_count_ = 0;
 

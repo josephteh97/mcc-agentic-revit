@@ -91,11 +91,11 @@
 
 ## 10. RVT conversion add-in
 
-- [ ] 10.1 C# net48 `MccRvtConverter` add-in project referencing Revit 2023 `RevitAPI.dll`/`RevitAPIUI.dll` (no copy-local) plus an `.addin` manifest
-- [ ] 10.2 Named-pipe listener + ExternalEvent handler (port the threading pattern from v5 `revit_server/RevitAddin/App.cs`)
-- [ ] 10.3 IFC open with the configured template, SaveAs `.rvt`, and a category count report
-- [ ] 10.4 `export_rvt` tool in the app, with the single-Revit-2023-instance guard and a generic-model mismatch flag
-- [ ] 10.5 Build/deploy script `addin/build_and_deploy.ps1`
+- [x] 10.1 C# net48 `MccRvtConverter` add-in project referencing Revit 2023 `RevitAPI.dll`/`RevitAPIUI.dll` (no copy-local) plus an `.addin` manifest
+- [x] 10.2 Named-pipe listener + ExternalEvent handler (port the threading pattern from v5 `revit_server/RevitAddin/App.cs`)
+- [x] 10.3 IFC open with Revit's configured IFC import template (`DefaultIFCProjectTemplate`; the API cannot set it per call), SaveAs `.rvt`, and a category count report
+- [x] 10.4 `export_rvt` tool in the app, with the single-Revit-2023-instance guard and a generic-model mismatch flag
+- [x] 10.5 Build/deploy script `addin/build_and_deploy.ps1`
 
 ## 12. Screenshot-guided edits
 

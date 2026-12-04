@@ -132,6 +132,8 @@ void StudioApp::shutdown() {
     spdlog::info("waiting for grid detection to finish...");
     detect_thread_.join();
   }
+  rvt_cancel_ = true;  // stop waiting for Revit; the conversion itself carries on inside Revit
+  if (rvt_thread_.joinable()) rvt_thread_.join();
   if (probe_thread_.joinable()) probe_thread_.join();  // bounded by the VLM timeout
   viewer_.release();
   release_memory_thumbs();
@@ -204,6 +206,7 @@ int StudioApp::run(const Options& opts) {
     auto_confirm_ = opts.confirm_teaching;
     resume_on_start_ = opts.resume;
     if (opts.detect_grids && !drawings_.sheets.sheets().empty()) detect_grids_async(drawings_.sheets.sheets().front().id);
+    if (opts.export_rvt) export_rvt_async(*opts.export_rvt);
     while (!glfwWindowShouldClose(window_)) frame();
   }
   shutdown();
@@ -296,6 +299,16 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
   mcp::register_model_tools(*mcp_, doc_, hooks);
   mcp::register_drawing_tools(*mcp_, drawings_);
   agent::register_job_tools(*mcp_, job_ctx_);
+  rvt_ctx_.doc = &doc_;
+  rvt_ctx_.dispatcher = &dispatcher_;
+  rvt_ctx_.cancel = &rvt_cancel_;
+  rvt_ctx_.timeout_s = config_.get<int>("/revit/timeout_s"_json_pointer, 1800);
+  if (auto pipe = config_.get<std::string>("/revit/converter_pipe"_json_pointer, ""); !pipe.empty())
+    rvt_ctx_.pipe = core::from_utf8(pipe).wstring();
+  rvt_ctx_.default_ifc_path = hooks.default_ifc_path;
+  rvt_ctx_.project_name = hooks.project_name;
+  rvt_ctx_.on_mismatch = [this](const std::vector<std::string>& flags, const nlohmann::json& r) { record_rvt_mismatch(flags, r); };
+  mcp::register_rvt_tools(*mcp_, rvt_ctx_);
   {
     std::lock_guard lk(mem_ctx_.mu);
     mem_ctx_.store = memory_.get();
@@ -382,6 +395,71 @@ void StudioApp::detect_grids_async(const std::string& sheet_id) {
     }
     detecting_ = false;
   });
+}
+
+void StudioApp::export_rvt_async(const fs::path& rvt) {
+  if (rvt_busy_ || !mcp_) return;
+  if (rvt_thread_.joinable()) rvt_thread_.join();
+  rvt_busy_ = true;
+  log("Converting to RVT through Revit 2023: " + core::to_utf8(rvt) + " ...");
+  rvt_thread_ = std::thread([this, rvt] {
+    // Same path an MCP client uses: the export_rvt tool.
+    nlohmann::json args = {{"rvt_path", core::to_utf8(rvt)}, {"ifc_path", core::to_utf8(fs::path(rvt).replace_extension(".ifc"))}};
+    nlohmann::json r = mcp_->call_tool("export_rvt", args);
+    std::vector<std::string> lines;
+    if (r.value("isError", false)) {
+      lines.push_back("RVT export failed: " + r["content"][0].value("text", std::string{}));
+    } else {
+      const auto& sc = r["structuredContent"];
+      std::string counts;
+      for (const auto& [k, v] : sc["counts"].items()) counts += std::format(" {}={}", k, v.dump());
+      lines.push_back(sc.value("summary", std::string{}));
+      lines.push_back(std::format("Revit categories:{} ({:.0f} s)", counts, sc.value("seconds", 0.0)));
+    }
+    try {
+      dispatcher_.call_sync([&] {
+        for (const auto& l : lines) log(l);
+        post_chat("agent", lines.front());
+        return 0;
+      });
+    } catch (...) {
+    }
+    rvt_busy_ = false;
+  });
+}
+
+void StudioApp::record_rvt_mismatch(const std::vector<std::string>& flags, const nlohmann::json& result) {
+  // Point the question at our elements that Revit mis-mapped (generic models carry our ElementKey/StepId).
+  nlohmann::json ids = nlohmann::json::array();
+  std::vector<std::pair<std::string, std::string>> keys;
+  for (const auto& g : result.value("generic_models", nlohmann::json::array()))
+    keys.emplace_back(g.value("step_id", std::string{}), g.value("element_key", std::string{}));
+  try {
+    dispatcher_.call_sync([&] {
+      for (const auto& [step, key] : keys)
+        if (auto id = doc_.find_by_key(step, key)) ids.push_back(*id);
+      return 0;
+    });
+  } catch (...) {
+  }
+  std::string question = "After converting to RVT, some elements are not in the Revit category they should be: ";
+  for (std::size_t i = 0; i < flags.size(); ++i) question += (i ? "; " : "") + flags[i];
+  question += ". Should they be re-exported differently, or fixed in Revit?";
+  if (jobs_) {
+    agent::Uncertainty u;
+    u.job_id = current_job_;
+    u.element_ids = ids;
+    u.question = question;
+    u.best_guess = "Check the IFC import category mapping in Revit (" + result.value("template", std::string{}) + ")";
+    u.evidence = nlohmann::json::array({{{"source", "export_rvt"}, {"rvt", result.value("rvt", std::string{})}, {"flags", flags}}});
+    try {
+      jobs_->add_uncertainty(u);
+    } catch (const std::exception& ex) {
+      spdlog::warn("could not record the RVT mismatch: {}", ex.what());
+    }
+  } else {
+    spdlog::warn("RVT mismatch not recorded (no project file open): {}", question);
+  }
 }
 
 // ---------------- file ----------------
@@ -548,7 +626,7 @@ void StudioApp::frame() {
   glClear(GL_COLOR_BUFFER_BIT);
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   ++frame_count_;
-  if (ui_capture_ && frame_count_ > 90 && !detecting_ && !probing_ && !agent_busy_ && !build_on_start_ && !ask_on_start_ &&
+  if (ui_capture_ && frame_count_ > 90 && !detecting_ && !rvt_busy_ && !probing_ && !agent_busy_ && !build_on_start_ && !ask_on_start_ &&
       !resume_on_start_ && !(auto_confirm_ && pending_proposal_)) {
     std::vector<std::uint8_t> px(std::size_t(w) * h * 4), flipped(px.size());
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -620,6 +698,19 @@ void StudioApp::draw_menu() {
       for (const auto& [k, v] : r.counts) counts += std::format(" {}={}", k, v);
       log("Exported IFC " + core::to_utf8(fs::path(buf)) + ":" + counts);
       for (const auto& w : r.warnings) log("IFC warning: " + w);
+    });
+    if (ImGui::MenuItem("Export RVT (Revit 2023)...", nullptr, false, !doc_.in_step() && !rvt_busy_)) guarded([&] {
+      wchar_t buf[MAX_PATH] = L"";
+      std::wstring def = path_ ? fs::path(*path_).replace_extension(".rvt").filename().wstring() : L"model.rvt";
+      wcsncpy_s(buf, def.c_str(), _TRUNCATE);
+      OPENFILENAMEW ofn{};
+      ofn.lStructSize = sizeof ofn;
+      ofn.lpstrFilter = L"Revit project (*.rvt)\0*.rvt\0";
+      ofn.lpstrFile = buf;
+      ofn.nMaxFile = MAX_PATH;
+      ofn.lpstrDefExt = L"rvt";
+      ofn.Flags = OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT;
+      if (GetSaveFileNameW(&ofn)) export_rvt_async(fs::path(buf));
     });
     ImGui::Separator();
     if (ImGui::MenuItem("Exit")) glfwSetWindowShouldClose(window_, 1);

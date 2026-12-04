@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>MCC RVT Converter</Name>
+    <Assembly>MccRvtConverter\MccRvtConverter.dll</Assembly>
+    <AddInId>6E3C2F8A-41B7-4D0B-9C52-7A1D3E5B9F04</AddInId>
+    <FullClassName>Mcc.RvtConverter.App</FullClassName>
+    <VendorId>MCCS</VendorId>
+    <VendorDescription>MCC BIM Studio: converts its IFC exports to RVT on request over a local named pipe.</VendorDescription>
+  </AddIn>
+</RevitAddIns>

@@ -1,8 +1,8 @@
 # MCC BIM Studio — progress note
 
-Snapshot: 2026-12-04, after task group 9 (commit `bd5e045`). Read this before continuing.
+Snapshot: 2026-12-04, after task group 10. Read this before continuing.
 The plan of record is the OpenSpec change `openspec/changes/agentic-bim-studio/`
-(proposal, design D1–D12, specs, `tasks.md`). Progress: **71 / 84 tasks**.
+(proposal, design D1–D12, specs, `tasks.md`). Progress: **65 / 80 tasks** (`openspec list`).
 
 ## What this is
 
@@ -26,11 +26,12 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 7 | VLM client, capability probe, JSON fallback, prompts | done |
 | 8 | Agent loop, ingest, planner, continuous job runner, chat Q&A, progress/uncertainty panels | done |
 | 9 | Learn-and-do: memory store, teaching summaries (confirm before save), visual dictionary, Memory panel | done |
-| **10** | **RVT conversion add-in (next)** | not started |
-| 12 | Screenshot-guided edits (spec'd in design D12 + `specs/screenshot-guided-edits`) | not started |
+| 10 | RVT conversion: C# Revit 2023 add-in (pipe + ExternalEvent, IFC open, SaveAs, category counts), `export_rvt` tool + File menu + `--export-rvt`, single-Revit-2023 guard, Generic-Model flag → uncertainty, `addin/build_and_deploy.ps1` | done (built and tested against a fake host; **not installed in Revit yet: needs the user's OK**) |
+| **12** | **Screenshot-guided edits (next; spec'd in design D12 + `specs/screenshot-guided-edits`)** | not started |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **88 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`).
+Tests: **99 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
 
@@ -50,15 +51,18 @@ Useful app options (`src/app/main.cpp`):
 `--demo`, `--drawing file.pdf`, `--detect-grids`, `--save-as p.mccbim`, `--build`, `--resume`, `--ask "..."`,
 `--probe [--model X]`, `--model X`, `--no-agent`, `--memory-dir DIR`, `--pipe NAME`,
 `--snapshot out.png [--plan --level L2 --size WxH]`, `--ui-capture out.png` (saves the window once idle, then exits),
-`--confirm-teaching` (**test only**: confirms a teaching proposal without the user).
+`--confirm-teaching` (**test only**: confirms a teaching proposal without the user),
+`--export-rvt out.rvt` (IFC + RVT through Revit 2023 once started).
 
 ## Layout
 
 `src/model` document, geometry, project file · `src/mcp` server, dispatcher, pipe, model/drawing tools ·
-`src/drawing` PDFium, images/hash, grid bridge · `src/export` STEP/IFC4 · `src/agent` VLM client, probe,
+`src/drawing` PDFium, images/hash, grid bridge · `src/export` STEP/IFC4, RVT client (Revit guard, pipe, category check) ·
+`src/mcp/rvt_tools` `export_rvt` · `src/agent` VLM client, probe,
 tool caller, prompts, agent loop, ingest, planner, job store/runner/tools, memory store/tools, teaching ·
 `src/ui` app, renderer, camera, drawing viewer, agent panels, memory panel · `src/core` config, process, utf8 ·
-`tools/mcp-stdio-shim` · `tests/` · `scripts/` · `config/studio.json` · `addin/MccRvtConverter/` (empty, group 10).
+`tools/mcp-stdio-shim` · `tests/` · `scripts/` · `config/studio.json` · `addin/MccRvtConverter/` (C# net48 Revit add-in) ·
+`addin/FakeRevitHost/` (serves the same pipe protocol without Revit, for tests) · `addin/build_and_deploy.ps1`.
 
 ## Key decisions (see design.md for the full list)
 
@@ -100,24 +104,26 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
 - nlohmann/json: never iterate `.items()` of a temporary (`x.value(...).items()` dangles).
 - `*.ifc` is `-text` in `.gitattributes` (golden file compared byte-for-byte).
 
-## Next: group 10 — RVT conversion add-in (plan)
+## Group 10 — RVT conversion (done; how it works)
 
-1. `addin/MccRvtConverter/` — C# SDK-style project targeting **net48**, referencing
-   `C:\Program Files\Autodesk\Revit 2023\RevitAPI.dll` / `RevitAPIUI.dll` with `Private=false`;
-   `MccRvtConverter.addin` manifest (Application, new GUID, VendorId MCCS).
-2. `IExternalApplication` starts a **named-pipe** listener thread (`\\.\pipe\mcc-rvt-converter`, current-user
-   ACL); requests are newline JSON `{"op":"convert","ifc":...,"rvt":...,"template":...}` / `{"op":"health"}`.
-   Work is marshalled to Revit's UI thread with an `ExternalEvent` + queue — the pattern from v5
-   `revit_server/RevitAddin/App.cs` (read it from GitHub for reference; do not copy its TCP server).
-3. Conversion: open the IFC (`Application.OpenIFCDocument` with `IFCImportOptions`, or link via
-   `Autodesk.Revit.DB.IFC` import into a document from the structural template), `SaveAs` `.rvt`
-   (overwrite), then count elements per category (Structural Columns, Structural Framing, Floors, Walls, Grids,
-   Generic Models) and return them.
-4. App side: `export_rvt` MCP tool + File menu — exports IFC first, checks **exactly one `Revit.exe` and it is
-   2023** (D11; the user's desk note: never two Revit versions at once), sends the request, flags any
-   element type that landed in Generic Models (and records an uncertainty).
-5. `addin/build_and_deploy.ps1`: `dotnet build -c Release`, copy DLL + manifest to
-   `%APPDATA%\Autodesk\Revit\Addins\2023\`. **Ask the user before deploying**, and before disabling the stale
-   `RevitService.addin` (task 0.4) — both change their Revit set-up.
-6. Tests: C++ side with a fake pipe server (request format, single-instance guard, mismatch flag); the real
-   Revit round trip is manual/live (needs Revit 2023 running, licence) — task 11.5.
+- `addin/MccRvtConverter/` (C# net48, references Revit 2023 `RevitAPI`/`RevitAPIUI` with no copy-local). `App` starts
+  `PipeServer` on `\\.\pipe\mcc-rvt-converter` (current user only, network denied, one instance: a second Revit with
+  the add-in fails to start it and logs why). Newline JSON: `{"op":"health"}` / `{"op":"convert","ifc":..,"rvt":..,"timeout_s":..}`.
+  Work goes to Revit's main thread through an `ExternalEvent` queue; the pipe thread waits for the result.
+- `Converter`: `OpenIFCDocument` (Open, Reference intent) → count Structural Columns / Framing / Floors / Walls / Grids /
+  Levels / Generic Models → list generic models with their IFC class and our `ElementKey`/`StepId` (from `Pset_MCC_Agent`)
+  → `SaveAs` (overwrite) → close. The template is Revit's own IFC import template (`DefaultIFCProjectTemplate`, read-only
+  in the API) and is reported back, with the category mapping table path. Log: `%TEMP%\MccRvtConverter.log`.
+- App: `export_rvt` tool (withheld from the build agent, like `export_ifc`), File > Export RVT, `--export-rvt`. Order:
+  single-Revit guard (exactly one `Revit.exe`, version 2023 from its file version) → IFC export on the model thread →
+  health (add-in must report Revit 2023) → convert → `check_category_mapping`. Mismatches become an uncertainty pointing
+  at our elements. Without Revit/add-in the IFC is still written and the error says what is needed. Config: `revit.*`.
+- **Not done yet (needs the user's OK):** `addin\build_and_deploy.ps1 -Deploy` (installs into
+  `%APPDATA%\Autodesk\Revit\Addins\2023\`, Revit closed) and `-DisableStaleRevitService` (task 0.4). Then the live
+  round trip (task 11.5): start Revit 2023, `MccBimStudio.exe --demo --export-rvt <path>.rvt`, check the counts.
+- Unverified until that live run: whether Revit's IFC import maps our IfcBeam/IfcSlab to Structural Framing/Floors
+  (the flag will say if not), and that `OpenIFCDocument` works from an ExternalEvent with no document open.
+
+## Next: group 12 — screenshot-guided edits
+
+See design D12 and `specs/screenshot-guided-edits/spec.md`; tasks 12.1–12.8. Then group 11 (end-to-end validation).

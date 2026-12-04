@@ -45,7 +45,7 @@ json AgentLoop::tools_for(Purpose purpose) const {
     // that opens a step and forgets to commit it blocks every later tool call. File-level tools are
     // the user's, not the agent's.
     // memory_add too: the agent saves memory only through a teaching summary the user confirmed.
-    static const std::set<std::string> withheld = {"begin_step", "commit_step", "rollback_step", "export_ifc", "add_drawings", "memory_add"};
+    static const std::set<std::string> withheld = {"begin_step", "commit_step", "rollback_step", "export_ifc", "export_rvt", "add_drawings", "memory_add"};
     json out = json::array();
     for (const auto& t : all)
       if (!withheld.contains(t.value("name", ""))) out.push_back(t);

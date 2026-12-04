@@ -32,7 +32,7 @@ add_library(mcc_core STATIC ${MCC_CORE_SOURCES} src/app/version.cpp)
 target_include_directories(mcc_core PUBLIC src)
 target_include_directories(mcc_core PRIVATE ${Stb_INCLUDE_DIR})
 target_link_libraries(mcc_core PUBLIC
-  nlohmann_json::nlohmann_json spdlog::spdlog SQLiteCpp httplib::httplib glm::glm pdfium::pdfium advapi32)
+  nlohmann_json::nlohmann_json spdlog::spdlog SQLiteCpp httplib::httplib glm::glm pdfium::pdfium advapi32 version)
 
 # ---- desktop application ----
 file(GLOB_RECURSE MCC_UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp)

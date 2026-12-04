@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test host: serves the converter pipe protocol without Revit, using the add-in's own PipeServer.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>9.0</LangVersion>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\MccRvtConverter\PipeServer.cs" Link="PipeServer.cs" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+</Project>
