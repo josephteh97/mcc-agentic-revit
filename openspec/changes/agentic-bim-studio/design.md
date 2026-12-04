@@ -58,7 +58,7 @@ Elements: `Level`, `Grid`, `Column`, `Beam`, `Slab`, `Wall`, each with a type (p
 Batch tools (for example `place_columns` taking N items) keep the number of VLM turns low, which matters because the model is slow on CPU.
 
 ### D5. Drawings via PDFium; grids via grid-detector subprocess
-PDFium (`pdfium-binaries`) renders pages and extracts text spans with positions. Grid detection runs `python vendor/grid-detector/grid_detector.py <pdf> --no-show --json` in a dedicated venv and parses its result (labelled V/H lines, endpoints, figured bays, estimate flags).
+PDFium (`pdfium-binaries`) renders pages and extracts text spans with positions. Grid detection runs `scripts/grid_detect_json.py <pdf>` (a thin wrapper that imports `detect()` and prints JSON, so grid-detector itself needs no change) in a dedicated venv and parses its result. The detector scripts are fetched at a commit pinned in `vendor/grid-detector.lock`, not added as a submodule, because the full repo is 272 MB of mostly test sheets (labelled V/H lines, endpoints, figured bays, estimate flags).
 - *Why:* grid-detector carries hard-won regression invariants (case-sensitive identity, figured-text-wins, deliberate refusal). Porting it would put those invariants at risk.
 - *Cost:* a Python runtime dependency for this one tool. If the script lacks a JSON flag, a small upstream change adds one.
 
@@ -87,7 +87,13 @@ If tool calling fails, the agent switches to **structured-JSON mode**: the model
 - **Lesson:** a user reply in chat is parsed by the agent into `{scope: project|drawing_family|global, trigger (text pattern / element type / sheet type), rule, example}`. The user confirms it, and it is saved to `data/lessons.sqlite`.
 - **Applying a lesson:** it is applied at once to every matching open uncertainty, as new undoable steps.
 - **Retrieval:** at plan time, lessons matching the job's scope and triggers are injected into the prompt. It starts as keyword/scope matching; an embedding search (`bge-m3` via Ollama, already installed) is a later option.
-- *Why:* the agent improves without retraining, and every lesson is inspectable and deletable.
+- **Visual memory dictionary** (`data/memory/`): entries are stored in SQLite (`term, meaning, rule, scope, source, created_at, use_count, image_path, phash, caption, text_embedding`), with the PNG crops stored as files beside the database.
+  - **Lookup by term:** text match on `term`/`caption`, plus `bge-m3` text embeddings through Ollama (already installed).
+  - **Lookup by image:** a perceptual hash (dHash/pHash, computed in C++) shortlists candidates. The VLM then gets the new crop next to the top-k stored images to confirm a match.
+  - *Why not a dedicated image-embedding model:* this keeps everything on the existing local stack. A CLIP-style embedder can be added later behind the same interface.
+- **Self-summary after teaching:** when a chat turn is classified as teaching (a correction, an explanation or an answer to an uncertainty), the agent drafts a summary: rule, example crops, scope, affected elements. It posts the summary in chat and waits for confirmation or edits. Only a confirmed summary is written to memory (lesson + dictionary entries). The summary text itself is stored, and it is the first thing retrieved at plan time.
+- **Memory in the loop:** relevant lessons, summaries and dictionary entries are retrieved at plan time and again before each element category. Their ids are written into element evidence, so the user can see why the agent built something the way it did.
+- *Why:* the agent improves without retraining, and every lesson, summary and dictionary entry is inspectable and deletable.
 
 ### D9. Figured text wins
 Any dimension the agent writes must cite figured text (a dimension string, a schedule, a type mark). Pixel-derived values are allowed only as `estimated=true`, and they always create an uncertainty. This mirrors grid-detector's invariant and keeps the model defensible.
@@ -116,7 +122,7 @@ Before conversion the app counts running `Revit.exe` processes. If more than one
 - **[VLM tool-calling via Ollama may be unreliable for some models]** → Fall back to structured-JSON mode, with schema validation and one retry with the error message before an item is marked uncertain.
 - **[In-house IFC writer fidelity: Revit may import elements as generic models or misread profiles]** → Golden-file tests, `ifcopenshell.validate` at test time, and a Revit round-trip check in the e2e test that verifies category mapping (IfcColumn → Structural Columns, and so on).
 - **[grid-detector refuses some sheets]** → A refusal becomes an uncertainty asking the user for the grid (or a lesson), never a guessed grid.
-- **[Python dependency for one tool]** → Isolated venv, a version-pinned submodule, and clear error reporting if it is missing.
+- **[Python dependency for one tool]** → Isolated venv, a commit-pinned fetch, and clear error reporting if it is missing.
 - **[Named-pipe security]** → The pipe ACL is restricted to the current user. There is no network listener.
 - **[Learned lessons can be wrong and spread errors]** → Lessons require user confirmation, carry a scope, and can be listed, disabled and deleted in the UI. Each application of a lesson is an undoable step.
 

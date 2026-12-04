@@ -10,7 +10,7 @@
 - [ ] 1.1 Create `CMakeLists.txt`, `CMakePresets.json` (x64-debug/release, MSVC) and a `vcpkg.json` manifest (imgui[docking,glfw-binding,opengl3-binding], glfw3, glad, nlohmann-json, cpp-httplib, sqlitecpp, spdlog, gtest)
 - [ ] 1.2 Add a PDFium prebuilt binaries fetch step (`cmake/FetchPdfium.cmake`) and link it
 - [ ] 1.3 Create the `src/{app,model,mcp,agent,drawing,export,ui}`, `tools/mcp-stdio-shim`, `addin/MccRvtConverter`, `tests`, `config`, `data` folders and `.gitignore`
-- [ ] 1.4 Add `josephteh97/grid-detector` as a git submodule at `vendor/grid-detector` plus a venv bootstrap script (`scripts/setup-grid-venv.ps1`)
+- [ ] 1.4 Fetch `josephteh97/grid-detector` scripts at the commit pinned in `vendor/grid-detector.lock` (`scripts/fetch-grid-detector.ps1`; the full repo is 272 MB, so it is not a submodule) plus a venv bootstrap script (`scripts/setup-grid-venv.ps1`)
 - [ ] 1.5 Add `config/studio.json` with VLM defaults (`http://localhost:11434/v1`, `qwen3.5:4b`), confidence threshold 0.7 and paths
 - [ ] 1.6 Verify an empty app and the test target build with `cmake --build --preset x64-debug`
 
@@ -82,7 +82,12 @@
 - [ ] 9.3 Apply a confirmed lesson to matching open items as undoable steps; resolve their ledger entries
 - [ ] 9.4 Lesson retrieval at plan time (scope + trigger matching); lessons panel to list/disable/delete
 - [ ] 9.5 Uncertainty panel with answer/dismiss routed through chat
-- [ ] 9.6 Tests: a lesson fixes N items; a disabled lesson is not retrieved; a new job reuses a lesson
+- [ ] 9.6 Visual memory dictionary: SQLite schema + PNG store in `data/memory/`, perceptual hash, bge-m3 caption embeddings
+- [ ] 9.7 MCP tools `memory_add`, `memory_lookup_term` and `memory_lookup_image` (perceptual-hash shortlist + VLM side-by-side confirm)
+- [ ] 9.8 Teaching detection + self-summary draft (rule, example crops, scope, affected elements); confirm/edit loop in chat; save only on confirmation
+- [ ] 9.9 Consult memory at plan time and before each category; write the memory entry ids used into element evidence
+- [ ] 9.10 Memory panel in the UI: browse, search, edit and delete dictionary entries and summaries
+- [ ] 9.11 Tests: a lesson fixes N items; a disabled lesson is not retrieved; a new job reuses a lesson; a taught symbol is recalled by image on a new sheet; nothing is saved before confirmation
 
 ## 10. RVT conversion add-in
 

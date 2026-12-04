@@ -45,6 +45,7 @@ The registry SHALL provide at least these tools:
 - drawing tools: list_sheets, render_sheet, crop_region, search_text, detect_grids
 - model tools: create_levels, create_grids, define_type, place_columns, create_beams, create_slabs, create_walls, set_properties, query_elements, delete_elements, snapshot_view, begin_step, commit_step, rollback_step
 - job tools: get_job_state, record_uncertainty, get_lessons, add_lesson
+- memory tools: memory_add, memory_lookup_term, memory_lookup_image
 - export tools: export_ifc, export_rvt
 
 All lengths SHALL be in millimetres.
