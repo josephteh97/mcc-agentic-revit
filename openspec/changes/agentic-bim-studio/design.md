@@ -113,6 +113,19 @@ The RVT add-in (C#, net48, Revit 2023) listens on a named pipe and runs on an Ex
 ### D11. Single-Revit guard
 Before conversion the app counts running `Revit.exe` processes. If more than one is running, or a version other than 2023 is running, it refuses with a clear message.
 
+### D12. Screenshot-guided edits
+After a build, the user can show the agent what to change instead of describing it:
+- **Attaching.** A screenshot is attached in the chat box by pasting from the clipboard (Win32 `CF_DIB`/`CF_DIBV5`), dropping a PNG/JPG file, or pressing **Capture view** on the 3D view or the Drawings panel. The attachment shows as a thumbnail; the user can draw a rectangle or freehand ring on it to mark the area, then type what to change ("make these 900x900", "this beam is missing", "delete this wall").
+- **Resolving what is meant.**
+  - A *captured* 3D view is rendered together with an **element-id buffer** (each element drawn in a unique colour in an offscreen pass, plus the camera). The elements under the mark are therefore known exactly, without asking the model.
+  - A *captured* drawing view carries its sheet id and the sheet-point region, so it is treated like a region the user pointed at.
+  - An *external* screenshot (from Revit, a photo of a screen, another viewer) has no ids. The agent compares it with `snapshot_view` renders of the model and with `query_elements`, proposes the elements it thinks are meant, and **highlights them in the 3D view for the user to confirm** before going further.
+- **Proposing the edit.** The agent drafts the change as a list of edits (element, field, before → after; new elements; deletions) and shows it as a card with **Apply** / **Cancel**. Nothing changes until Apply.
+- **Applying.** Apply runs the edits through the normal model tools in one step (`edit-<n>`), so a single undo reverts them. Edited elements get `Verified` status and evidence `{sheet_id: "user-screenshot", quote: <the user's words>}`; the screenshot is kept with the project (`attachments` table) so the evidence can be opened later.
+- **Learning from it.** When an edit corrects something the agent got systematically wrong (e.g. every C1 placed at the wrong size), the agent offers to save it as a lesson through the learn-and-do flow (D8), so the next build does not repeat it.
+- *Why the id buffer:* resolving "these columns" from pixels with a VLM is unreliable (the 4B model misreads coordinates); a picking buffer is exact and cheap. The VLM is used only where there are no ids.
+- *Alternative:* asking the user to click elements in the 3D view. Still supported (selection is included with the message), but a screenshot is how users already report problems, and it also works for screenshots taken outside the app.
+
 ## Risks / Trade-offs
 
 - **[27B SEA-LION on a 4 GB GPU mostly runs on CPU, so turns are slow, and Revit + the model together strain 32 GB RAM]**

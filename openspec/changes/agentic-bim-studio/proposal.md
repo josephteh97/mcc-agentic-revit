@@ -10,6 +10,7 @@ The previous system (mcc-amplify-v5) is a fixed YOLO → fusion → monolithic R
 - **SEA-LION VLM agent runtime**: an OpenAI-compatible client to local Ollama, with a configurable model (placeholder `qwen3.5:4b` until `aisingapore/Qwen-SEA-LION-v4.5-27B-IT:q6_k` is available), a capability probe and a tool-calling loop.
 - **Continuous job runner**: plan → work queue → execute until empty. It records uncertainty instead of halting, verifies itself with view snapshots, and checkpoints so it can resume.
 - **Learn-and-do**: an uncertainty ledger, a lessons store and a **visual memory dictionary** that stores drawing-crop images with their meaning. After each teaching exchange, the agent **summarises what it learned** and saves the summary to memory once the user confirms. It consults that memory while building, so later builds improve.
+- **Screenshot-guided edits** after the model is built: the user attaches a screenshot in chat (pasted, dropped, or captured from the 3D view) and marks what to change. The agent works out which elements are meant, shows the proposed change for the user to apply or cancel, and applies it as an undoable step. A correction that reflects a systematic mistake can be saved as a lesson.
 - **IFC4 export** written natively by the app. **RVT** is produced by an optional, thin C# Revit 2023 add-in that imports the IFC and saves it as `.rvt`.
 - **BREAKING**: mcc-amplify-v5 is retired. Its Python backend, React web UI, YOLO detectors and TCP Revit bridge are not carried forward. The stale `RevitService.addin` manifest in the Revit 2023 add-ins folder is disabled.
 
@@ -25,6 +26,7 @@ The previous system (mcc-amplify-v5) is a fixed YOLO → fusion → monolithic R
 - `ifc-export`: Native IFC4 STEP writer for the structural scope, including agent provenance property sets.
 - `rvt-conversion`: Optional Revit 2023 add-in that converts the exported IFC to RVT on request, with a single-Revit-instance guard.
 - `studio-ui`: Desktop UI panels: 3D viewport, drawing viewer with overlays, chat, job progress and the uncertainty list.
+- `screenshot-guided-edits`: Screenshot attachments in chat (paste, drag-and-drop, capture of the 3D view or a drawing), marking the area to change, resolving the marked elements, an edit proposal the user applies or cancels, and applying it as an undoable step.
 
 ### Modified Capabilities
 <!-- None: this is a new repository with no existing specs. -->

@@ -97,6 +97,17 @@
 - [ ] 10.4 `export_rvt` tool in the app, with the single-Revit-2023-instance guard and a generic-model mismatch flag
 - [ ] 10.5 Build/deploy script `addin/build_and_deploy.ps1`
 
+## 12. Screenshot-guided edits
+
+- [ ] 12.1 Chat attachments: clipboard paste (CF_DIB/CF_DIBV5), PNG/JPG drag-and-drop, thumbnails, sent as image content with the message
+- [ ] 12.2 Capture view on the 3D view (image + camera + offscreen element-id buffer) and on the Drawings panel (image + sheet id + region)
+- [ ] 12.3 Mark tools on an attachment (rectangle, freehand ring); marks sent with the image; ids under the mark resolved from the id buffer
+- [ ] 12.4 External screenshots: agent proposes the elements meant (renders + queries), highlights them in 3D, user confirms
+- [ ] 12.5 Edit proposal card (element, field, before -> after; add; delete) with Apply / Cancel; nothing changes before Apply
+- [ ] 12.6 Apply as one undoable step `edit-<n>`; Verified + evidence to the screenshot; `attachments` table in the project file; Properties can open it
+- [ ] 12.7 Offer a lesson when an edit corrects a systematic mistake (learn-and-do confirm flow)
+- [ ] 12.8 Tests: id-buffer resolution, proposal-before-change, one-step undo, evidence and attachment stored, external-screenshot confirm path (mock VLM)
+
 ## 11. End-to-end validation
 
 - [ ] 11.1 Choose an evaluation set of CR301 storey sheets with ground-truth counts (with the user)
