@@ -129,7 +129,7 @@ After a build, the user can show the agent what to change instead of describing 
 ### D13. View cube
 A Revit-style view cube sits in the 3D viewport's top-right corner, so checking the generated model from every side is one click, as users expect from Revit.
 - **Drawing.** The cube is drawn as an ImGui overlay, rotated with the camera's view matrix and labelled Top/Bottom/Front/Back/Left/Right. A compass ring (N/E/S/W, with north along +Y of the model) sits under it. The face, edge or corner under the mouse is highlighted.
-- **Interaction.** Clicking a face, edge or corner (26 views) turns the camera to that direction (yaw/pitch eased over about 0.3 s), keeping the target and refitting the distance. Dragging the cube orbits. A Home button returns to the default 3D view and fit. Top is the plan view.
+- **Interaction.** Clicking a face, edge or corner (26 views) turns the camera to that direction (yaw/pitch eased over about 0.35 s) and centres and frames the model; any mouse orbit, pan or zoom takes over at once. Dragging the cube orbits. A Home button returns to the default 3D view and fit. Top is the plan view.
 - **Agent.** The same named views (`front`, `top`, `front-right`, `top-front-left`, ...) are accepted by `snapshot_view`, so the agent's self-check and the user's check look at the model the same way.
 - *Alternative:* only the orbit mouse controls. Rejected: they are hard to use for straight elevations, and users coming from Revit expect the cube.
 

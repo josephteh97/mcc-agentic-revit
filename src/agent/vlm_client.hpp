@@ -18,6 +18,12 @@ struct VlmConfig {
   std::chrono::seconds timeout{600};
   double temperature = 0.2;
   bool think = false;  // ask thinking models to skip long reasoning (Ollama honours "think": false)
+  // Context window in tokens (0 = the server's default). Ollama's /v1 endpoint ignores per-request
+  // options and loads models with a 4096-token context, too small for a build turn, so the app makes a
+  // local copy of the model with this num_ctx (same weights, no download) and sends requests to it.
+  int num_ctx = 0;
+  std::string served_model;  // the model id requests go to (empty = model)
+  const std::string& request_model() const { return served_model.empty() ? model : served_model; }
 
   static VlmConfig from_json(const nlohmann::json& vlm_section);
 };
@@ -85,6 +91,11 @@ class VlmClient {
   std::vector<std::string> list_models() const;
   // Text embeddings (POST /embeddings) with the given model, e.g. "bge-m3". Throws VlmError.
   std::vector<std::vector<float>> embed(const std::vector<std::string>& texts, const std::string& model) const;
+  // Ollama only: makes sure the copy of `model` with num_ctx exists (POST /api/create if missing) and
+  // returns its id; returns `model` when num_ctx is 0. Throws VlmError.
+  std::string ensure_context_variant() const;
+  // "mcc/<model, lower case, '/' and ':' as '-'>-ctx<N/1024>k"
+  static std::string context_variant_name(const std::string& model, int num_ctx);
 
   // Request body as sent (exposed for tests and logging).
   nlohmann::json build_request(const std::vector<ChatMessage>& messages, const ChatRequestOptions& opts) const;

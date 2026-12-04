@@ -21,6 +21,7 @@
 #include <SQLiteCpp/Statement.h>
 
 #include "app/version.hpp"
+#include "core/named_view.hpp"
 #include "core/utf8.hpp"
 #include "export/ifc_export.hpp"
 #include "mcp/drawing_tools.hpp"
@@ -217,6 +218,7 @@ int StudioApp::run(const Options& opts) {
     attach_mark_on_start_ = opts.attach_mark;
     attach_message_on_start_ = opts.attach_message.value_or("");
     auto_apply_ = opts.apply_edit;
+    start_view_ = opts.start_view;
     if (opts.detect_grids && !drawings_.sheets.sheets().empty()) detect_grids_async(drawings_.sheets.sheets().front().id);
     if (opts.export_rvt) export_rvt_async(*opts.export_rvt);
     while (!glfwWindowShouldClose(window_)) frame();
@@ -245,6 +247,15 @@ std::optional<std::string> StudioApp::render_png(const SnapshotRequest& req, std
   sync_scene();
   OrbitCamera cam = camera_;
   cam.plan = req.plan;
+  if (!req.view.empty()) {
+    auto dir = core::named_view_direction(req.view);
+    if (!dir) {
+      if (error) *error = "unknown view '" + req.view + "'";
+      return std::nullopt;
+    }
+    cam.plan = false;
+    core::view_angles(*dir, cam.yaw, cam.pitch);
+  }
   RenderOptions ro;
   ro.level_filter = req.level;
   // Fit to what is visible.
@@ -306,6 +317,7 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
     r.plan = p.plan;
     r.width = p.width;
     r.height = p.height;
+    r.view = p.view;
     return render_png(r, err);
   };
   mcp::register_model_tools(*mcp_, doc_, hooks);
@@ -362,8 +374,16 @@ void StudioApp::probe_agent_async() {
   if (probe_thread_.joinable()) probe_thread_.join();
   probing_ = true;
   log("Probing agent model " + vlm_cfg_.model + " at " + vlm_cfg_.base_url + " ...");
-  probe_thread_ = std::thread([this, cfg = vlm_cfg_] {
+  probe_thread_ = std::thread([this, cfg = vlm_cfg_]() mutable {
     agent::CapabilityReport report;
+    std::string ctx_note;
+    try {
+      cfg.served_model = agent::VlmClient(cfg).ensure_context_variant();
+      if (cfg.served_model != cfg.model) ctx_note = std::format("requests go to {} (same model, {}-token context)", cfg.served_model, cfg.num_ctx);
+    } catch (const std::exception& ex) {
+      cfg.served_model.clear();
+      ctx_note = std::string("could not set the context size, using the server default: ") + ex.what();
+    }
     try {
       report = agent::probe_capabilities(agent::VlmClient(cfg));
     } catch (const std::exception& ex) {  // e.g. a malformed base_url
@@ -373,6 +393,8 @@ void StudioApp::probe_agent_async() {
     try {
       dispatcher_.call_sync([&] {
         capabilities_ = report;
+        vlm_cfg_.served_model = cfg.served_model;
+        if (!ctx_note.empty()) log("  " + ctx_note);
         log(report.summary() + std::format(" [{:.1f} s]", report.elapsed.count() / 1000.0));
         for (const auto& n : report.notes) log("  probe: " + n);
         return 0;
@@ -826,6 +848,11 @@ void StudioApp::draw_viewport() {
     camera_.fit(renderer_.scene().bounds);
     fit_pending_ = false;
   }
+  if (start_view_ && frame_count_ > 5 && !fit_pending_) {
+    turn_camera_to(*start_view_);
+    start_view_.reset();
+  }
+  cam_tween_.step(camera_, ImGui::GetTime());
   viewport_target_.resize(w, h);
   viewport_target_.bind();
   renderer_.render(camera_, w, h, render_opts_);
@@ -838,6 +865,7 @@ void StudioApp::draw_viewport() {
   ImVec2 origin = ImGui::GetCursorScreenPos();
   ImGui::Image(ImTextureRef(ImTextureID(std::uintptr_t(viewport_target_.texture()))), ImVec2(float(w), float(h)),
                ImVec2(0, 1), ImVec2(1, 0));
+  const bool image_hovered = ImGui::IsItemHovered();
 
   // grid labels
   if (render_opts_.show_grids) {
@@ -855,9 +883,22 @@ void StudioApp::draw_viewport() {
       }
   }
 
+  // view cube (top-right): click a face/edge/corner to turn the model, drag to orbit, Home
+  ViewCubeResult cube = draw_view_cube(camera_, origin, ImVec2(float(w), float(h)));
+  if (cube.clicked) turn_camera_to(*cube.clicked);
+  if (cube.home) turn_camera_to("home");
+  if (cube.drag.x != 0 || cube.drag.y != 0) {
+    cam_tween_.active = false;
+    camera_.plan = false;
+    camera_.orbit(cube.drag.x, cube.drag.y);
+  }
+
   // interaction
-  if (ImGui::IsItemHovered()) {
+  if (image_hovered && !cube.hovered) {
     ImGuiIO& io = ImGui::GetIO();
+    if (io.MouseWheel != 0 || ImGui::IsMouseDragging(ImGuiMouseButton_Left) || ImGui::IsMouseDragging(ImGuiMouseButton_Right) ||
+        ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+      cam_tween_.active = false;  // the user takes over
     if (io.MouseWheel != 0) camera_.zoom(io.MouseWheel);
     if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) camera_.orbit(io.MouseDelta.x, io.MouseDelta.y);
     if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
@@ -969,6 +1010,26 @@ void StudioApp::attach_test_step() {
   attach_on_start_.reset();
   log("TEST: sending the screenshot message unattended");
   send_chat(attach_message_on_start_);
+}
+
+}  // namespace mcc::ui
+
+namespace mcc::ui {
+
+void StudioApp::turn_camera_to(const std::string& view) {
+  auto dir = core::named_view_direction(view);
+  if (!dir) return;
+  OrbitCamera from = camera_;
+  if (from.plan) {  // the plan view looks straight down: start the turn from there
+    from.plan = false;
+    from.yaw = glm::radians(-90.0f);
+    from.pitch = glm::radians(89.0f);
+  }
+  OrbitCamera to = from;
+  core::view_angles(*dir, to.yaw, to.pitch);
+  to.fit(renderer_.scene().bounds);  // keeps the angles; centres the model and frames it
+  cam_tween_.start(from, to, ImGui::GetTime());
+  camera_ = from;
 }
 
 }  // namespace mcc::ui

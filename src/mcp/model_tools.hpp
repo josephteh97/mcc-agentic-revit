@@ -14,6 +14,7 @@ struct SnapshotParams {
   std::string level;  // empty = all
   bool plan = false;
   int width = 1280, height = 800;
+  std::string view;  // view cube name ("front", "top-front-left", "home"...); empty = default 3D / plan
 };
 
 struct ModelToolHooks {

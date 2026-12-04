@@ -30,6 +30,7 @@
 #include "model/document.hpp"
 #include "ui/camera.hpp"
 #include "ui/renderer.hpp"
+#include "ui/view_cube.hpp"
 
 struct GLFWwindow;
 
@@ -39,6 +40,7 @@ struct SnapshotRequest {
   std::filesystem::path output;
   std::string level;  // empty = all
   bool plan = false;
+  std::string view;  // view cube name; empty = the default 3D view
   int width = 1600, height = 1000;
 };
 
@@ -67,6 +69,7 @@ class StudioApp {
     std::optional<std::array<float, 4>> attach_mark;
     std::optional<std::string> attach_message;
     bool apply_edit = false;
+    std::optional<std::string> start_view;  // turn the 3D view to this view cube name once started
   };
 
   int run(const Options& opts);
@@ -127,6 +130,9 @@ class StudioApp {
   Renderer renderer_;
   RenderTarget viewport_target_;
   OrbitCamera camera_;
+  std::optional<std::string> start_view_;
+  CameraTween cam_tween_;  // view cube: smooth turn to the clicked view
+  void turn_camera_to(const std::string& view);  // named cube view or "home"
   RenderOptions render_opts_;
   std::uint64_t uploaded_revision_ = ~0ull;
   bool fit_pending_ = true;

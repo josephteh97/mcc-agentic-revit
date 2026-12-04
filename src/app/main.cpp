@@ -1,7 +1,7 @@
 // MCC BIM Studio entry point.
 //   MccBimStudio.exe [project.mccbim] [--demo] [--drawing file.pdf]... [--detect-grids] [--pipe PIPE_NAME]
 //                    [--model OLLAMA_MODEL] [--no-agent]
-//   MccBimStudio.exe [project.mccbim] [--demo] --snapshot out.png [--level L2] [--plan] [--size 1600x1000]
+//   MccBimStudio.exe [project.mccbim] [--demo] --snapshot out.png [--level L2] [--plan | --view front] [--size 1600x1000]
 //   MccBimStudio.exe --probe [--model OLLAMA_MODEL]      (prints the VLM capability report as JSON)
 #include <cstdio>
 #include <string>
@@ -52,10 +52,12 @@ int main(int argc, char** argv) {
       opts.attach_mark = m;
     }
     else if (a == "--attach-message") opts.attach_message = next();
+    else if (a == "--start-view") opts.start_view = next();  // view cube name, e.g. front or top-front-left
     else if (a == "--apply-edit") opts.apply_edit = true;  // test only: presses Apply (and Yes) unattended
     else if (a == "--snapshot") { opts.snapshot.emplace(); opts.snapshot->output = next(); }
     else if (a == "--level") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->level = next(); }
     else if (a == "--plan") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->plan = true; }
+    else if (a == "--view") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->view = next(); }
     else if (a == "--size") {
       if (!opts.snapshot) opts.snapshot.emplace();
       if (std::sscanf(next().c_str(), "%dx%d", &opts.snapshot->width, &opts.snapshot->height) != 2) {
@@ -67,7 +69,7 @@ int main(int argc, char** argv) {
     else { spdlog::error("unknown option {}", a); return 64; }
   }
   if (opts.snapshot && opts.snapshot->output.empty()) {
-    spdlog::error("--level/--plan/--size need --snapshot PATH");
+    spdlog::error("--level/--plan/--view/--size need --snapshot PATH");
     return 64;
   }
 
@@ -76,6 +78,7 @@ int main(int argc, char** argv) {
     auto vlm = mcc::agent::VlmConfig::from_json(cfg.raw.value("vlm", nlohmann::json::object()));
     if (opts.model_override) vlm.model = *opts.model_override;
     try {
+      vlm.served_model = mcc::agent::VlmClient(vlm).ensure_context_variant();
       auto report = mcc::agent::probe_capabilities(mcc::agent::VlmClient(vlm));
       std::printf("%s\n", report.to_json().dump(2).c_str());
       return report.online() ? 0 : 1;

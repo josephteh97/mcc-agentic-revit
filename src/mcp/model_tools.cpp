@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 
+#include "core/named_view.hpp"
 #include "core/utf8.hpp"
 #include "export/ifc_export.hpp"
 #include "model/geometry.hpp"
@@ -484,21 +485,29 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
 
   server.add_tool({"snapshot_view",
                    "Render the model to a PNG (returned as an image) to compare against a drawing crop. "
-                   "plan=true gives a top-down orthographic view; level filters to one level.",
+                   "plan=true gives a top-down orthographic view; level filters to one level; view turns the 3D view "
+                   "like the view cube (front, back, left, right, top, bottom, or combinations such as top-front-left; home).",
                    {{"type", "object"},
                     {"properties",
                      {{"level", {{"type", "string"}}},
                       {"plan", {{"type", "boolean"}}},
+                      {"view", {{"type", "string"}, {"enum", [] {
+                                  json names = json::array({"home"});
+                                  for (const auto& n : core::all_view_names()) names.push_back(n);
+                                  return names;
+                                }()}}},
                       {"width", {{"type", "integer"}, {"minimum", 64}, {"maximum", 4096}}},
                       {"height", {{"type", "integer"}, {"minimum", 64}, {"maximum", 4096}}}}},
                     {"additionalProperties", false}},
                    [hooks](const json& a) {
                      if (!hooks->snapshot_png) throw ToolError("snapshot_view needs the MCC BIM Studio window (not available headless)");
-                     SnapshotParams p{a.value("level", std::string{}), a.value("plan", false), a.value("width", 1280), a.value("height", 800)};
+                     SnapshotParams p{a.value("level", std::string{}), a.value("plan", false), a.value("width", 1280), a.value("height", 800),
+                                     a.value("view", std::string{})};
+                     if (!p.view.empty() && p.plan) throw ToolError("give either plan or view, not both");
                      std::string err;
                      auto png = hooks->snapshot_png(p, &err);
                      if (!png) throw ToolError("snapshot failed: " + err);
-                     return ToolOutput{{{"width", p.width}, {"height", p.height}, {"level", p.level}, {"plan", p.plan}, {"bytes", png->size()}}, png};
+                     return ToolOutput{{{"width", p.width}, {"height", p.height}, {"level", p.level}, {"plan", p.plan}, {"view", p.view}, {"bytes", png->size()}}, png};
                    }});
 }
 

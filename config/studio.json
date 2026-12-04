@@ -1,9 +1,10 @@
 {
   "vlm": {
     "base_url": "http://localhost:11434/v1",
-    "model": "qwen3.5:4b",
+    "model": "aisingapore/Gemma-SEA-LION-v4-4B-VL:q8_0",
     "target_model": "aisingapore/Qwen-SEA-LION-v4.5-27B-IT:q6_k",
     "timeout_s": 600,
+    "num_ctx": 32768,
     "temperature": 0.2
   },
   "agent": {

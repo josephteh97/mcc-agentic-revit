@@ -2,6 +2,7 @@
 
 #include <httplib.h>
 
+#include <cctype>
 #include <format>
 
 #include "mcp/base64.hpp"
@@ -19,6 +20,7 @@ VlmConfig VlmConfig::from_json(const json& j) {
   c.timeout = std::chrono::seconds(j.value("timeout_s", int(c.timeout.count())));
   c.temperature = j.value("temperature", c.temperature);
   c.think = j.value("think", c.think);
+  c.num_ctx = j.value("num_ctx", c.num_ctx);
   return c;
 }
 
@@ -92,7 +94,7 @@ json VlmClient::build_request(const std::vector<ChatMessage>& messages, const Ch
     }
     msgs.push_back(std::move(j));
   }
-  json body = {{"model", cfg_.model}, {"messages", msgs}, {"stream", false}, {"temperature", cfg_.temperature}};
+  json body = {{"model", cfg_.request_model()}, {"messages", msgs}, {"stream", false}, {"temperature", cfg_.temperature}};
   // Thinking models otherwise spend the token budget on hidden reasoning. Ollama's /v1 endpoint
   // ignores "think": false but honours reasoning_effort "none" (measured: 0.4 s vs 13 s for one word).
   if (!cfg_.think) {
@@ -206,6 +208,30 @@ std::vector<std::string> VlmClient::list_models() const {
   if (!body.is_discarded() && body.contains("data"))
     for (const auto& m : body["data"]) ids.push_back(m.value("id", ""));
   return ids;
+}
+
+std::string VlmClient::context_variant_name(const std::string& model, int num_ctx) {
+  std::string n = "mcc/";
+  for (char c : model) {
+    unsigned char u = static_cast<unsigned char>(c);
+    n += (c == '/' || c == ':') ? '-' : (std::isalnum(u) || c == '-' || c == '_' || c == '.') ? char(std::tolower(u)) : '-';
+  }
+  return n + std::format("-ctx{}k", num_ctx / 1024);
+}
+
+std::string VlmClient::ensure_context_variant() const {
+  if (cfg_.num_ctx <= 0) return cfg_.model;
+  const std::string name = context_variant_name(cfg_.model, cfg_.num_ctx);
+  httplib::Client cli(endpoint_.scheme_host_port);  // Ollama's native API sits beside /v1
+  cli.set_connection_timeout(std::chrono::seconds(5));
+  cli.set_read_timeout(std::chrono::seconds(120));
+  auto show = cli.Post("/api/show", headers_for(cfg_), json{{"model", name}}.dump(), "application/json");
+  if (!show) check(show, "api/show");  // unreachable; 404 just means "not created yet"
+  if (show->status == 200) return name;
+  json body = {{"model", name}, {"from", cfg_.model}, {"parameters", {{"num_ctx", cfg_.num_ctx}}}, {"stream", false}};
+  auto res = cli.Post("/api/create", headers_for(cfg_), body.dump(), "application/json");
+  check(res, "api/create");
+  return name;
 }
 
 }  // namespace mcc::agent

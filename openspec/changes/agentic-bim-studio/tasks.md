@@ -29,7 +29,7 @@
 - [x] 3.2 3D viewport: extrusion mesh generation, orbit/pan/zoom camera, level filter, picking, Unverified styling
 - [x] 3.3 Properties panel with provenance and a link to evidence
 - [x] 3.4 Offscreen render for `snapshot_view` (PNG of plan or 3D view per level)
-- [ ] 3.5 View cube in the 3D viewport (faces, edges, corners clickable; drag to orbit; Home; compass ring; animated turn) and the same named views in `snapshot_view`
+- [x] 3.5 View cube in the 3D viewport (faces, edges, corners clickable; drag to orbit; Home; compass ring; animated turn) and the same named views in `snapshot_view`
 
 ## 4. Embedded MCP
 

@@ -1,8 +1,8 @@
 # MCC BIM Studio — progress note
 
-Snapshot: 2026-12-04, after task group 12. Read this before continuing.
+Snapshot: 2026-12-04, after task group 12 and the view cube (3.5). Read this before continuing.
 The plan of record is the OpenSpec change `openspec/changes/agentic-bim-studio/`
-(proposal, design D1–D13, specs, `tasks.md`). Progress: **73 / 81 tasks** (`openspec list`).
+(proposal, design D1–D13, specs, `tasks.md`). Progress: **74 / 81 tasks** (`openspec list`).
 
 ## What this is
 
@@ -28,10 +28,10 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 9 | Learn-and-do: memory store, teaching summaries (confirm before save), visual dictionary, Memory panel | done |
 | 10 | RVT conversion: C# Revit 2023 add-in (pipe + ExternalEvent, IFC open, SaveAs, category counts), `export_rvt` tool + File menu + `--export-rvt`, single-Revit-2023 guard, Generic-Model flag → uncertainty, `addin/build_and_deploy.ps1` | done; installed, live round trip passed |
 | 12 | Screenshot-guided edits (design D12, `specs/screenshot-guided-edits`) | done (external-screenshot path not yet run against a real model) |
-| 3.5 | **View cube** in the 3D viewport (design D13, added 2026-12-04 at the user's request) | not started |
+| 3.5 | View cube in the 3D viewport (design D13, added 2026-12-04 at the user's request) + named views in `snapshot_view` | done |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **111 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+Tests: **115 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
 needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
@@ -51,7 +51,7 @@ One-time Python helpers (venvs under `vendor/`, git-ignored):
 Useful app options (`src/app/main.cpp`):
 `--demo`, `--drawing file.pdf`, `--detect-grids`, `--save-as p.mccbim`, `--build`, `--resume`, `--ask "..."`,
 `--probe [--model X]`, `--model X`, `--no-agent`, `--memory-dir DIR`, `--pipe NAME`,
-`--snapshot out.png [--plan --level L2 --size WxH]`, `--ui-capture out.png` (saves the window once idle, then exits),
+`--snapshot out.png [--plan | --view front] [--level L2 --size WxH]`, `--start-view top-front-left` (turns the 3D view once started), `--ui-capture out.png` (saves the window once idle, then exits),
 `--confirm-teaching` (**test only**: confirms a teaching proposal without the user),
 `--export-rvt out.rvt` (IFC + RVT through Revit 2023 once started),
 `--attach-image PATH|capture --attach-mark x0,y0,x1,y1 --attach-message "..." --apply-edit` (**test only**: a screenshot
@@ -81,7 +81,24 @@ tool caller, prompts, agent loop, ingest, planner, job store/runner/tools, memor
 - Nothing is learned until the user **confirms** the agent's teaching summary.
 - Memory is shared across projects in `data/memory/` (git-ignored); lessons are scoped project / drawing_family / global.
 
-## Live findings with the placeholder model `qwen3.5:4b`
+## Agent model: Gemma-SEA-LION 4B VL (since 2026-12-04)
+
+`config/studio.json` `vlm.model` = `aisingapore/Gemma-SEA-LION-v4-4B-VL:q8_0` (the user's choice for model building;
+gemma3 3.9B, 5 GB, vision + native tools; probe: text, vision and tool calling all pass, ~70 % CPU / 30 % GPU).
+Ollama's `/v1` endpoint loads models with a **4096-token context** and ignores per-request `num_ctx`, which made the
+first build fail ("the prompt is longer than the context length"). `vlm.num_ctx` (32768) now makes the app create a local
+copy `mcc/<model>-ctx32k` (`/api/create`, same weights, no download, no extra disk) and send requests to it; the UI
+still shows the configured model. `target_model` (Qwen-SEA-LION 27B) is unchanged.
+
+## View cube (task 3.5, done)
+
+`src/ui/view_cube.cpp`: an overlay in the 3D view's top-right. Click a face, edge or corner (26 views, hover shows the
+name) to turn the camera (eased 0.35 s, the model re-centred); drag the cube to orbit; Home returns to the default view;
+compass ring with N (= Back, +Y). Names and angles live in `src/core/named_view.*`, shared with `snapshot_view`'s new
+`view` argument (and `--snapshot --view`). Checked: front snapshot and a `--start-view top-front-left` UI capture
+(TOP/LEFT/FRONT faces, W/S on the ring). Clicking was not driven by a test (no input automation); try it by hand.
+
+## Live findings with the earlier placeholder model `qwen3.5:4b`
 
 Works: capability probe (text, vision, native tools), sheet classification, grid (MRS: 7 V × 4 H at
 34,500 × 11,450 mm, all Verified), cited Q&A on the grid (all numbers correct after `detect_grids` was
@@ -153,6 +170,5 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
 
 ## Next
 
-- Task 3.5: the view cube (design D13; the user asked for it to turn the model around and check it).
 - Group 11: end-to-end validation (CR301 eval set, SEA-LION run, 11.5 on a real model).
 - Task 0.4 still needs the user's OK.
