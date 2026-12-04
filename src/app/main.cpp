@@ -1,5 +1,5 @@
 // MCC BIM Studio entry point.
-//   MccBimStudio.exe [project.mccbim] [--demo] [--pipe PIPE_NAME]
+//   MccBimStudio.exe [project.mccbim] [--demo] [--drawing file.pdf]... [--detect-grids] [--pipe PIPE_NAME]
 //   MccBimStudio.exe [project.mccbim] [--demo] --snapshot out.png [--level L2] [--plan] [--size 1600x1000]
 #include <cstdio>
 #include <string>
@@ -21,6 +21,9 @@ int main(int argc, char** argv) {
       return argv[++i];
     };
     if (a == "--demo") opts.demo = true;
+    else if (a == "--drawing") opts.drawings.push_back(std::filesystem::path(next()));  // argv is in the ANSI code page, as is path(std::string)
+    else if (a == "--detect-grids") opts.detect_grids = true;
+    else if (a == "--ui-capture") opts.ui_capture = std::filesystem::path(next());
     else if (a == "--pipe") { std::string v = next(); opts.pipe_name.assign(v.begin(), v.end()); }  // ASCII pipe names
     else if (a == "--snapshot") { opts.snapshot.emplace(); opts.snapshot->output = next(); }
     else if (a == "--level") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->level = next(); }

@@ -18,7 +18,11 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <SQLiteCpp/Statement.h>
+
 #include "app/version.hpp"
+#include "core/utf8.hpp"
+#include "mcp/drawing_tools.hpp"
 #include "mcp/model_tools.hpp"
 #include "model/demo.hpp"
 #include "model/geometry.hpp"
@@ -53,6 +57,24 @@ std::optional<fs::path> file_dialog(bool save) {
   BOOL ok = save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
   if (!ok) return std::nullopt;
   return fs::path(buf);
+}
+
+std::vector<fs::path> pdf_dialog() {
+  std::vector<wchar_t> buf(64 * 1024, L'\0');
+  OPENFILENAMEW ofn{};
+  ofn.lStructSize = sizeof ofn;
+  ofn.lpstrFilter = L"PDF drawings (*.pdf)\0*.pdf\0All files\0*.*\0";
+  ofn.lpstrFile = buf.data();
+  ofn.nMaxFile = DWORD(buf.size());
+  ofn.Flags = OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+  if (!GetOpenFileNameW(&ofn)) return {};
+  // Either "C:\\dir\\file.pdf\0\0" or "C:\\dir\0a.pdf\0b.pdf\0\0"
+  std::vector<std::wstring> parts;
+  for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) parts.emplace_back(p);
+  if (parts.size() == 1) return {fs::path(parts[0])};
+  std::vector<fs::path> out;
+  for (std::size_t i = 1; i < parts.size(); ++i) out.push_back(fs::path(parts[0]) / parts[i]);
+  return out;
 }
 
 const char* level_of(const model::Element& e) {
@@ -100,6 +122,11 @@ bool StudioApp::init_window(bool visible) {
 void StudioApp::shutdown() {
   if (pipe_) pipe_->stop();
   dispatcher_.stop();
+  if (detect_thread_.joinable()) {
+    spdlog::info("waiting for grid detection to finish...");
+    detect_thread_.join();
+  }
+  viewer_.release();
   if (ImGui::GetCurrentContext()) {
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -117,6 +144,11 @@ int StudioApp::run(const Options& opts) {
     spdlog::error("could not create an OpenGL 3.3 window");
     return 2;
   }
+  config_ = core::load_config(core::find_app_root());
+  drawings_.grid_cfg.python = config_.path("/grid_detector/python"_json_pointer, "vendor/.venv-grid/Scripts/python.exe");
+  drawings_.grid_cfg.script = config_.path("/grid_detector/script"_json_pointer, "scripts/grid_detect_json.py");
+  drawings_.dispatcher = &dispatcher_;
+  drawings_.on_change = [this] { dirty_ = true; };
   try {
     if (opts.project) open_project(*opts.project);
     if (opts.demo) {
@@ -140,7 +172,10 @@ int StudioApp::run(const Options& opts) {
       spdlog::info("snapshot written: {}", opts.snapshot->output.string());
     }
   } else {
+    ui_capture_ = opts.ui_capture;
     start_mcp(opts.pipe_name);
+    add_drawings(opts.drawings);
+    if (opts.detect_grids && !drawings_.sheets.sheets().empty()) detect_grids_async(drawings_.sheets.sheets().front().id);
     while (!glfwWindowShouldClose(window_)) frame();
   }
   shutdown();
@@ -220,6 +255,7 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
     return render_png(r, err);
   };
   mcp::register_model_tools(*mcp_, doc_, hooks);
+  mcp::register_drawing_tools(*mcp_, drawings_);
   pipe_ = std::make_unique<mcp::PipeServer>(pipe_name, *mcp_);
   std::string err;
   int len = WideCharToMultiByte(CP_UTF8, 0, pipe_name.c_str(), -1, nullptr, 0, nullptr, nullptr);
@@ -235,10 +271,51 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
   }
 }
 
+void StudioApp::add_drawings(const std::vector<fs::path>& files) {
+  for (const auto& f : files) {
+    try {
+      auto ids = drawings_.sheets.add_file(f);
+      log(std::format("Added {} ({} sheet{})", core::to_utf8(f.filename()), ids.size(), ids.size() == 1 ? "" : "s"));
+      if (!ids.empty()) viewer_.show(ids.front());
+      dirty_ = true;
+    } catch (const std::exception& ex) {
+      log(std::string("error: ") + ex.what());
+    }
+  }
+}
+
+void StudioApp::detect_grids_async(const std::string& sheet_id) {
+  if (detecting_ || !mcp_) return;
+  if (detect_thread_.joinable()) detect_thread_.join();
+  detecting_ = true;
+  log("Detecting grids on " + sheet_id + " ...");
+  detect_thread_ = std::thread([this, sheet_id] {
+    // Same path the agent uses: the MCP tool (runs the detector off the UI thread).
+    nlohmann::json r = mcp_->call_tool("detect_grids", {{"sheet_id", sheet_id}});
+    std::string msg;
+    if (r.value("isError", false)) msg = "detect_grids failed: " + r["content"][0].value("text", std::string{});
+    else {
+      const auto& sc = r["structuredContent"];
+      msg = sc.value("refused", false) ? "grid-detector refused " + sheet_id + ": " + sc.value("reason", std::string{})
+                                       : std::format("Grids on {}: {} V x {} H", sheet_id, sc.value("v_count", 0), sc.value("h_count", 0));
+    }
+    try {
+      dispatcher_.call_sync([&] {
+        log(msg);
+        return 0;
+      });
+    } catch (...) {
+    }
+    detecting_ = false;
+  });
+}
+
 // ---------------- file ----------------
 
 void StudioApp::new_project() {
   doc_ = model::Document{};
+  drawings_.sheets.clear();
+  drawings_.grids.clear();
   path_.reset();
   dirty_ = false;
   fit_pending_ = true;
@@ -248,8 +325,19 @@ void StudioApp::new_project() {
 
 void StudioApp::open_project(const fs::path& p) {
   model::Document d;
-  model::ProjectFile(p).load(d);
+  std::vector<fs::path> drawing_files;
+  {
+    model::ProjectFile pf(p);
+    pf.load(d);
+    SQLite::Statement q(pf.db(), "SELECT value FROM meta WHERE key='drawings'");
+    if (q.executeStep())
+      for (const auto& f : nlohmann::json::parse(q.getColumn(0).getString(), nullptr, false))
+        if (f.is_string()) drawing_files.push_back(core::from_utf8(f.get<std::string>()));
+  }
   doc_ = std::move(d);
+  drawings_.sheets.clear();
+  drawings_.grids.clear();
+  add_drawings(drawing_files);
   path_ = p;
   dirty_ = false;
   fit_pending_ = true;
@@ -258,7 +346,16 @@ void StudioApp::open_project(const fs::path& p) {
 }
 
 void StudioApp::save_project(const fs::path& p) {
-  model::ProjectFile(p).save(doc_);
+  {
+    model::ProjectFile pf(p);
+    pf.save(doc_);
+    nlohmann::json files = nlohmann::json::array();
+    for (const auto& f : drawings_.sheets.files()) files.push_back(core::to_utf8(f));
+    SQLite::Statement up(pf.db(), "INSERT INTO meta(key, value) VALUES('drawings', ?) "
+                                  "ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+    up.bind(1, files.dump());
+    up.exec();
+  }
   path_ = p;
   dirty_ = false;
   log("Saved " + p.string());
@@ -301,7 +398,7 @@ void StudioApp::frame() {
   draw_menu();
   draw_viewport();
   draw_properties();
-  draw_placeholder(kDrawings, "Drawing viewer: PDF sheets with grid and evidence overlays (task group 5).");
+  viewer_.draw(kDrawings, drawings_, [this](const std::string& id) { detect_grids_async(id); }, detecting_.load());
   draw_placeholder(kChat, "Chat with the SEA-LION agent (task groups 7-8).");
   draw_placeholder(kProgress, "Job queue progress per storey and category (task group 8).");
   draw_placeholder(kUncertain, "Open uncertainties to answer or dismiss (task group 9).");
@@ -316,6 +413,19 @@ void StudioApp::frame() {
   glClearColor(0.1f, 0.1f, 0.11f, 1);
   glClear(GL_COLOR_BUFFER_BIT);
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+  ++frame_count_;
+  if (ui_capture_ && frame_count_ > 90 && !detecting_) {
+    std::vector<std::uint8_t> px(std::size_t(w) * h * 4), flipped(px.size());
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    const std::size_t row = std::size_t(w) * 4;
+    for (int y = 0; y < h; ++y) std::copy_n(&px[std::size_t(h - 1 - y) * row], row, &flipped[std::size_t(y) * row]);
+    for (std::size_t i = 3; i < flipped.size(); i += 4) flipped[i] = 255;
+    log(write_png(core::to_utf8(*ui_capture_), w, h, flipped) ? "UI captured" : "UI capture failed");
+    ui_capture_.reset();
+    glfwSetWindowShouldClose(window_, 1);
+  }
   glfwSwapBuffers(window_);
 
   std::string title = std::format("MCC BIM Studio {} - {}{}", version(),
@@ -353,6 +463,8 @@ void StudioApp::draw_menu() {
       else if (auto p = file_dialog(true)) save_project(*p);
     });
     if (ImGui::MenuItem("Save As...")) guarded([&] { if (auto p = file_dialog(true)) save_project(*p); });
+    ImGui::Separator();
+    if (ImGui::MenuItem("Add drawings...")) guarded([&] { add_drawings(pdf_dialog()); });
     ImGui::Separator();
     if (ImGui::MenuItem("Exit")) glfwSetWindowShouldClose(window_, 1);
     ImGui::EndMenu();
@@ -489,7 +601,14 @@ void StudioApp::draw_properties() {
     ImGui::PushID(int(i));
     ImGui::BulletText("%s: \"%s\"", ev.sheet_id.c_str(), ev.quote.c_str());
     ImGui::SameLine();
-    if (ImGui::SmallButton("Show in drawing")) log("Drawing viewer arrives in task group 5 (" + ev.sheet_id + ")");
+    if (ImGui::SmallButton("Show in drawing")) {
+      if (drawings_.sheets.find(ev.sheet_id)) {
+        viewer_.show(ev.sheet_id, ev.bbox);
+        ImGui::SetWindowFocus(kDrawings);
+      } else {
+        log("Sheet '" + ev.sheet_id + "' is not attached to this project (File > Add drawings...)");
+      }
+    }
     if (!ev.memory_ids.empty()) {
       std::string ids;
       for (const auto& m : ev.memory_ids) ids += (ids.empty() ? "" : ", ") + m;

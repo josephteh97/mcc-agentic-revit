@@ -5,7 +5,14 @@
 #include <optional>
 #include <string>
 
+#include <atomic>
 #include <memory>
+#include <thread>
+#include <vector>
+
+#include "core/config.hpp"
+#include "mcp/drawing_tools.hpp"
+#include "ui/drawing_viewer.hpp"
 
 #include "mcp/dispatcher.hpp"
 #include "mcp/pipe_server.hpp"
@@ -30,6 +37,9 @@ class StudioApp {
   struct Options {
     std::optional<std::filesystem::path> project;  // open on start
     bool demo = false;                             // build the demo storey on start
+    std::vector<std::filesystem::path> drawings;   // PDFs to attach on start
+    bool detect_grids = false;                     // run grid detection on the first attached sheet
+    std::optional<std::filesystem::path> ui_capture;  // save the app window to PNG once idle, then exit
     std::optional<SnapshotRequest> snapshot;       // render, write PNG and exit (hidden window)
     std::wstring pipe_name = mcp::kDefaultPipeName;  // MCP named pipe
   };
@@ -48,6 +58,8 @@ class StudioApp {
   void sync_scene();
   void log(std::string msg);
   void start_mcp(const std::wstring& pipe_name);
+  void add_drawings(const std::vector<std::filesystem::path>& files);
+  void detect_grids_async(const std::string& sheet_id);
 
   // panels
   void draw_menu();
@@ -79,6 +91,14 @@ class StudioApp {
   std::unique_ptr<mcp::McpServer> mcp_;
   std::unique_ptr<mcp::PipeServer> pipe_;
   std::string mcp_status_ = "MCP: off";
+
+  core::Config config_;
+  mcp::DrawingContext drawings_;
+  DrawingViewer viewer_;
+  std::thread detect_thread_;
+  std::atomic<bool> detecting_{false};
+  std::optional<std::filesystem::path> ui_capture_;
+  int frame_count_ = 0;
 };
 
 }  // namespace mcc::ui

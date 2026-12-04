@@ -1,0 +1,206 @@
+#include "drawing/grid_detect.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <stdexcept>
+
+#include "core/process.hpp"
+
+namespace mcc::drawing {
+
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+// Piecewise-linear pixel -> mm map along one axis, built from stations and their mm positions.
+struct AxisMap {
+  std::vector<double> px, mm;
+  double mm_per_px = 0;  // for extrapolation when only one station is known
+  double operator()(double p) const {
+    if (px.size() == 1) return mm[0] + (p - px[0]) * mm_per_px;
+    std::size_t i = 1;
+    while (i + 1 < px.size() && p > px[i]) ++i;
+    double t = (p - px[i - 1]) / (px[i] - px[i - 1]);
+    return mm[i - 1] + t * (mm[i] - mm[i - 1]);
+  }
+};
+
+struct AxisStations {
+  std::vector<double> px;       // unique sorted station positions (image px)
+  std::vector<double> mm;       // cumulative mm from the first station
+  std::vector<bool> estimated;  // station position depends on an estimated/unread bay
+  bool complete = true;
+};
+
+AxisStations chain(const std::vector<double>& line_px, const json& bays, std::optional<double> px_per_mm,
+                   const char* axis, std::vector<std::string>& notes) {
+  AxisStations st;
+  st.px = line_px;
+  std::sort(st.px.begin(), st.px.end());
+  st.px.erase(std::unique(st.px.begin(), st.px.end()), st.px.end());
+  if (st.px.empty()) return st;
+  st.mm = {0};
+  st.estimated = {false};
+  for (std::size_t i = 0; i + 1 < st.px.size(); ++i) {
+    const json b = i < bays.size() ? bays[i] : json(nullptr);
+    double step;
+    bool est = st.estimated.back();
+    if (b.is_object() && b.contains("mm") && b["mm"].is_number()) {
+      step = b["mm"].get<double>();
+      est = est || b.value("estimated", false);
+    } else if (px_per_mm) {
+      step = (st.px[i + 1] - st.px[i]) / *px_per_mm;
+      est = true;
+      notes.push_back(std::format("{} bay {}: not figured on the sheet; scaled from the drawing (estimate)", axis, i + 1));
+    } else {
+      st.complete = false;
+      notes.push_back(std::format("{} bay {}: not figured and no scale available; model positions stop here", axis, i + 1));
+      break;
+    }
+    st.mm.push_back(st.mm.back() + step);
+    st.estimated.push_back(est);
+  }
+  return st;
+}
+
+}  // namespace
+
+GridResult convert_grid_result(const json& out, double sheet_w_pt, double sheet_h_pt) {
+  GridResult r;
+  if (!out.value("ok", false)) {
+    r.refused = out.value("refused", false);
+    r.reason = out.value("reason", std::string("grid-detector returned no result"));
+    if (!r.refused) throw std::runtime_error(r.reason);
+    return r;
+  }
+  const json& g = out.at("result");
+  const double img_w = g.at("image_size")[0].get<double>(), img_h = g.at("image_size")[1].get<double>();
+  const double sx = sheet_w_pt / img_w, sy = sheet_h_pt / img_h;  // pt per px (display orientation)
+  if (g.contains("px_per_mm") && g["px_per_mm"].is_number()) r.px_per_mm = g["px_per_mm"].get<double>();
+  if (g.contains("scale_ratio") && g["scale_ratio"].is_number()) r.scale_ratio = g["scale_ratio"].get<int>();
+  r.v_bays = g.value("v_bays", json::array());
+  r.h_bays = g.value("h_bays", json::array());
+
+  auto read_axis = [&](const char* lines_k, const char* labels_k, const char* ext_k, const char* twins_k, char axis) {
+    std::vector<double> px;
+    const json& lines = g.at(lines_k);
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+      DetectedLine l;
+      l.axis = axis;
+      l.label = g.at(labels_k)[i].get<std::string>();
+      const double p = lines[i].get<double>();
+      const json& e = g.at(ext_k)[i];
+      l.pos_pt = p * (axis == 'V' ? sx : sy);
+      l.ext0_pt = e[0].get<double>() * (axis == 'V' ? sy : sx);
+      l.ext1_pt = e[1].get<double>() * (axis == 'V' ? sy : sx);
+      if (g.contains(twins_k) && i < g[twins_k].size()) l.twin = g[twins_k][i];
+      r.lines.push_back(l);
+      px.push_back(p);
+    }
+    return px;
+  };
+  std::vector<double> v_px = read_axis("v_lines", "v_labels", "v_extents", "v_twins", 'V');
+  std::vector<double> h_px = read_axis("h_lines", "h_labels", "h_extents", "h_twins", 'H');
+
+  AxisStations vs = chain(v_px, r.v_bays, r.px_per_mm, "V", r.notes);
+  AxisStations hs = chain(h_px, r.h_bays, r.px_per_mm, "H", r.notes);
+  if (vs.px.empty() || hs.px.empty() || !vs.complete || !hs.complete) {
+    r.notes.push_back("model coordinates not produced: grid positions cannot all be established from the sheet");
+    return r;
+  }
+  const double mm_per_px = r.px_per_mm ? 1.0 / *r.px_per_mm : 0.0;
+  // X grows left->right like the image. Image y grows downward; model Y grows upward with the
+  // bottom-most H station at y = 0.
+  AxisMap xmap{vs.px, vs.mm, mm_per_px};
+  const double h_total = hs.mm.back();
+  std::vector<double> hy;
+  for (double m : hs.mm) hy.push_back(h_total - m);
+  AxisMap ymap{hs.px, hy, -mm_per_px};
+  if ((vs.px.size() == 1 || hs.px.size() == 1) && !r.px_per_mm) {
+    r.notes.push_back("model coordinates not produced: an axis has a single line and no scale to place extents");
+    return r;
+  }
+
+  auto station_index = [](const AxisStations& s, double p) {
+    return std::size_t(std::lower_bound(s.px.begin(), s.px.end(), p) - s.px.begin());
+  };
+  for (std::size_t i = 0; i < r.lines.size(); ++i) {
+    const DetectedLine& l = r.lines[i];
+    ModelGridLine m;
+    m.label = l.label;
+    m.axis = l.axis;
+    if (l.axis == 'V') {
+      const double p = v_px[i];
+      const double x = vs.mm[station_index(vs, p)];
+      m.position_estimated = vs.estimated[station_index(vs, p)];
+      const double e0 = l.ext0_pt / sy, e1 = l.ext1_pt / sy;  // back to image px
+      m.start[0] = x; m.start[1] = ymap(std::max(e0, e1));      // bottom
+      m.end[0] = x;   m.end[1] = ymap(std::min(e0, e1));        // top
+    } else {
+      const double p = h_px[i - v_px.size()];
+      const std::size_t k = station_index(hs, p);
+      m.position_estimated = hs.estimated[k];
+      const double e0 = l.ext0_pt / sx, e1 = l.ext1_pt / sx;
+      m.start[0] = xmap(std::min(e0, e1)); m.start[1] = hy[k];
+      m.end[0] = xmap(std::max(e0, e1));   m.end[1] = hy[k];
+    }
+    r.model.push_back(m);
+  }
+  r.notes.push_back("grid line ends follow the drawn extents (scaled); positions follow the figured bays");
+  return r;
+}
+
+GridResult detect_grids(const GridDetectorConfig& cfg, const fs::path& pdf, double w_pt, double h_pt, std::optional<int> scale) {
+  if (!fs::exists(cfg.python))
+    throw std::runtime_error(std::format("grid-detector Python not found at {}; run scripts/setup-grid-venv.ps1",
+                                         cfg.python.string()));
+  if (!fs::exists(cfg.script))
+    throw std::runtime_error(std::format("grid-detector wrapper not found at {}", cfg.script.string()));
+  if (!fs::exists(cfg.script.parent_path().parent_path() / "vendor" / "grid-detector" / "grid_detector.py"))
+    throw std::runtime_error("grid-detector scripts missing in vendor/grid-detector; run scripts/fetch-grid-detector.ps1");
+
+  std::vector<std::wstring> args{L"-I", cfg.script.wstring(), pdf.wstring()};
+  if (scale) {
+    args.push_back(L"--scale");
+    args.push_back(std::to_wstring(*scale));
+  }
+  auto pr = core::run_process(cfg.python, args, cfg.timeout);
+  if (!pr.started) throw std::runtime_error("grid-detector: " + pr.error);
+  if (pr.timed_out) throw std::runtime_error(std::format("grid-detector timed out after {} s", cfg.timeout.count() / 1000));
+  if (pr.exit_code != 0) {
+    std::string tail = pr.err.size() > 1500 ? pr.err.substr(pr.err.size() - 1500) : pr.err;
+    if (tail.find("ModuleNotFoundError") != std::string::npos)
+      throw std::runtime_error("grid-detector Python packages missing (run scripts/setup-grid-venv.ps1): " + tail);
+    throw std::runtime_error(std::format("grid-detector failed (exit {}): {}", pr.exit_code, tail));
+  }
+  json out = json::parse(pr.out, nullptr, false);
+  if (out.is_discarded()) throw std::runtime_error("grid-detector produced invalid JSON");
+  return convert_grid_result(out, w_pt, h_pt);
+}
+
+json to_json(const GridResult& r) {
+  json lines = json::array(), model = json::array();
+  for (const auto& l : r.lines)
+    lines.push_back({{"label", l.label}, {"axis", std::string(1, l.axis)}, {"position_pt", l.pos_pt},
+                     {"extent_pt", {l.ext0_pt, l.ext1_pt}}, {"twin", l.twin}});
+  for (const auto& m : r.model)
+    model.push_back({{"label", m.label}, {"axis", std::string(1, m.axis)}, {"start", {m.start[0], m.start[1]}},
+                     {"end", {m.end[0], m.end[1]}}, {"position_estimated", m.position_estimated}});
+  int v = 0, h = 0;
+  for (const auto& l : r.lines) (l.axis == 'V' ? v : h)++;
+  return {{"refused", r.refused},
+          {"reason", r.reason},
+          {"v_count", v},
+          {"h_count", h},
+          {"lines", lines},
+          {"v_bays", r.v_bays},
+          {"h_bays", r.h_bays},
+          {"px_per_mm", r.px_per_mm ? json(*r.px_per_mm) : json(nullptr)},
+          {"scale_ratio", r.scale_ratio ? json(*r.scale_ratio) : json(nullptr)},
+          {"model_grids", model},
+          {"notes", r.notes}};
+}
+
+}  // namespace mcc::drawing

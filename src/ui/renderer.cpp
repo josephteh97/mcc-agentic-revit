@@ -1,3 +1,4 @@
+#include "core/utf8.hpp"
 #include "ui/renderer.hpp"
 
 #include <glad/glad.h>
@@ -7,8 +8,7 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include <stb_image_write.h>
+#include "drawing/image.hpp"
 
 namespace mcc::ui {
 
@@ -274,15 +274,11 @@ std::optional<model::ElementId> Renderer::pick(const Ray& ray, const RenderOptio
 }
 
 std::string encode_png(int w, int h, const std::vector<std::uint8_t>& rgba) {
-  std::string out;
-  stbi_write_png_to_func(
-      [](void* ctx, void* data, int size) { static_cast<std::string*>(ctx)->append(static_cast<const char*>(data), size); },
-      &out, w, h, 4, rgba.data(), w * 4);
-  return out;
+  return drawing::encode_png({w, h, rgba});
 }
 
 bool write_png(const std::string& path, int w, int h, const std::vector<std::uint8_t>& rgba) {
-  return stbi_write_png(path.c_str(), w, h, 4, rgba.data(), w * 4) != 0;
+  return drawing::write_png(core::from_utf8(path), {w, h, rgba});
 }
 
 }  // namespace mcc::ui

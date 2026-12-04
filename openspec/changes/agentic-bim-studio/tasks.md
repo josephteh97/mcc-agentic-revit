@@ -42,11 +42,11 @@
 
 ## 5. Drawing ingestion
 
-- [ ] 5.1 PDFium sheet loader, page render and `crop_region` with a pixel↔sheet transform
-- [ ] 5.2 Text-span extraction and `search_text` (substring + regex); flag raster sheets
-- [ ] 5.3 Drawing viewer panel with pan/zoom and grid/evidence overlays
-- [ ] 5.4 `detect_grids`: run grid-detector in the venv, parse its JSON (add a `--json` flag upstream if absent), map refusals to refusal results
-- [ ] 5.5 Test: the MRS-326 RRC6-00 reference returns 7 V × 4 H; a missing Python returns a named-dependency error
+- [x] 5.1 PDFium sheet loader, page render and `crop_region` with a pixel↔sheet transform
+- [x] 5.2 Text-span extraction and `search_text` (substring + regex); flag raster sheets
+- [x] 5.3 Drawing viewer panel with pan/zoom and grid/evidence overlays
+- [x] 5.4 `detect_grids`: run grid-detector in the venv, parse its JSON (add a `--json` flag upstream if absent), map refusals to refusal results
+- [x] 5.5 Test: the MRS-326 RRC6-00 reference returns 7 V × 4 H; a missing Python returns a named-dependency error
 
 ## 6. IFC4 export
 
