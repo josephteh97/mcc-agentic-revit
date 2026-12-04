@@ -18,6 +18,9 @@
     "script": "scripts/grid_detect_json.py"
   },
   "paths": {
-    "lessons_db": "data/lessons.sqlite"
+    "memory_dir": "data/memory"
+  },
+  "memory": {
+    "embedding_model": "bge-m3"
   }
 }
