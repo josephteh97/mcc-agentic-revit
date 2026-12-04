@@ -58,10 +58,10 @@
 
 ## 7. VLM client
 
-- [ ] 7.1 OpenAI-compatible chat client (cpp-httplib) with image content parts, tools, timeouts and streaming off
-- [ ] 7.2 Capability probe (image input, tool calling) with the result shown in the UI; offline handling
-- [ ] 7.3 Structured-JSON fallback mode with schema validation and a single retry
-- [ ] 7.4 Prompt library (system prompt with the figured-text rule, tool usage guidance, lesson injection slot)
+- [x] 7.1 OpenAI-compatible chat client (cpp-httplib) with image content parts, tools, timeouts and streaming off
+- [x] 7.2 Capability probe (image input, tool calling) with the result shown in the UI; offline handling
+- [x] 7.3 Structured-JSON fallback mode with schema validation and a single retry
+- [x] 7.4 Prompt library (system prompt with the figured-text rule, tool usage guidance, lesson injection slot)
 
 ## 8. Agent loop and job runner
 

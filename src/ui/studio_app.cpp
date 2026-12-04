@@ -127,6 +127,7 @@ void StudioApp::shutdown() {
     spdlog::info("waiting for grid detection to finish...");
     detect_thread_.join();
   }
+  if (probe_thread_.joinable()) probe_thread_.join();  // bounded by the VLM timeout
   viewer_.release();
   if (ImGui::GetCurrentContext()) {
     ImGui_ImplOpenGL3_Shutdown();
@@ -149,6 +150,8 @@ int StudioApp::run(const Options& opts) {
   drawings_.grid_cfg.python = config_.path("/grid_detector/python"_json_pointer, "vendor/.venv-grid/Scripts/python.exe");
   drawings_.grid_cfg.script = config_.path("/grid_detector/script"_json_pointer, "scripts/grid_detect_json.py");
   drawings_.dispatcher = &dispatcher_;
+  vlm_cfg_ = agent::VlmConfig::from_json(config_.raw.value("vlm", nlohmann::json::object()));
+  if (opts.model_override) vlm_cfg_.model = *opts.model_override;
   drawings_.on_change = [this] { dirty_ = true; };
   try {
     if (opts.project) open_project(*opts.project);
@@ -175,6 +178,7 @@ int StudioApp::run(const Options& opts) {
   } else {
     ui_capture_ = opts.ui_capture;
     start_mcp(opts.pipe_name);
+    if (opts.probe_agent) probe_agent_async();
     add_drawings(opts.drawings);
     if (opts.detect_grids && !drawings_.sheets.sheets().empty()) detect_grids_async(drawings_.sheets.sheets().front().id);
     while (!glfwWindowShouldClose(window_)) frame();
@@ -288,6 +292,58 @@ void StudioApp::add_drawings(const std::vector<fs::path>& files) {
       log(std::string("error: ") + ex.what());
     }
   }
+}
+
+void StudioApp::probe_agent_async() {
+  if (probing_) return;
+  if (probe_thread_.joinable()) probe_thread_.join();
+  probing_ = true;
+  log("Probing agent model " + vlm_cfg_.model + " at " + vlm_cfg_.base_url + " ...");
+  probe_thread_ = std::thread([this, cfg = vlm_cfg_] {
+    agent::CapabilityReport report;
+    try {
+      report = agent::probe_capabilities(agent::VlmClient(cfg));
+    } catch (const std::exception& ex) {  // e.g. a malformed base_url
+      report.model = cfg.model;
+      report.notes.push_back(ex.what());
+    }
+    try {
+      dispatcher_.call_sync([&] {
+        capabilities_ = report;
+        log(report.summary() + std::format(" [{:.1f} s]", report.elapsed.count() / 1000.0));
+        for (const auto& n : report.notes) log("  probe: " + n);
+        return 0;
+      });
+    } catch (...) {
+    }
+    probing_ = false;
+  });
+}
+
+void StudioApp::draw_chat() {
+  if (!ImGui::Begin(kChat)) {
+    ImGui::End();
+    return;
+  }
+  ImGui::TextDisabled("Model: %s  (%s)", vlm_cfg_.model.c_str(), vlm_cfg_.base_url.c_str());
+  if (probing_) {
+    ImGui::TextColored(ImVec4(0.9f, 0.8f, 0.3f, 1), "Checking the model (text, image, tool calling)...");
+  } else if (capabilities_) {
+    const auto& c = *capabilities_;
+    ImVec4 col = !c.online() ? ImVec4(1, 0.4f, 0.3f, 1) : (c.vision_ok && c.tools_ok ? ImVec4(0.5f, 0.9f, 0.5f, 1) : ImVec4(1, 0.75f, 0.3f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextWrapped("%s", c.summary().c_str());
+    ImGui::PopStyleColor();
+    if (c.online() && !c.vision_ok)
+      ImGui::TextWrapped("This model could not read the test image: steps that need to look at drawings will be refused.");
+    if (c.online() && !c.tools_ok) ImGui::TextWrapped("Native tool calling failed: the agent will use structured-JSON mode.");
+  }
+  ImGui::BeginDisabled(probing_);
+  if (ImGui::SmallButton("Re-check model")) probe_agent_async();
+  ImGui::EndDisabled();
+  ImGui::Separator();
+  ImGui::TextWrapped("Conversation and build jobs arrive with the agent loop (task group 8).");
+  ImGui::End();
 }
 
 void StudioApp::detect_grids_async(const std::string& sheet_id) {
@@ -405,7 +461,7 @@ void StudioApp::frame() {
   draw_viewport();
   draw_properties();
   viewer_.draw(kDrawings, drawings_, [this](const std::string& id) { detect_grids_async(id); }, detecting_.load());
-  draw_placeholder(kChat, "Chat with the SEA-LION agent (task groups 7-8).");
+  draw_chat();
   draw_placeholder(kProgress, "Job queue progress per storey and category (task group 8).");
   draw_placeholder(kUncertain, "Open uncertainties to answer or dismiss (task group 9).");
   draw_placeholder(kMemory, "Lessons, teaching summaries and the visual memory dictionary (task group 9).");
@@ -420,7 +476,7 @@ void StudioApp::frame() {
   glClear(GL_COLOR_BUFFER_BIT);
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   ++frame_count_;
-  if (ui_capture_ && frame_count_ > 90 && !detecting_) {
+  if (ui_capture_ && frame_count_ > 90 && !detecting_ && !probing_) {
     std::vector<std::uint8_t> px(std::size_t(w) * h * 4), flipped(px.size());
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadBuffer(GL_BACK);
@@ -516,8 +572,9 @@ void StudioApp::draw_menu() {
     });
     ImGui::EndMenu();
   }
-  ImGui::TextDisabled("  |  %zu elements  |  %s%s", doc_.size(), mcp_status_.c_str(),
-                      pipe_ ? std::format(" ({} client{})", pipe_->client_count(), pipe_->client_count() == 1 ? "" : "s").c_str() : "");
+  ImGui::TextDisabled("  |  %zu elements  |  %s%s  |  %s", doc_.size(), mcp_status_.c_str(),
+                      pipe_ ? std::format(" ({} client{})", pipe_->client_count(), pipe_->client_count() == 1 ? "" : "s").c_str() : "",
+                      probing_ ? "Agent: checking..." : capabilities_ ? capabilities_->summary().c_str() : "Agent: not checked");
   ImGui::EndMainMenuBar();
 }
 

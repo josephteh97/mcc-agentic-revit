@@ -1,0 +1,39 @@
+#pragma once
+// Startup capability probe: is the endpoint reachable, is the model pulled, does it answer text,
+// read an image, and emit a valid native tool call? Decides tool-calling vs structured-JSON mode.
+#include <chrono>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "agent/vlm_client.hpp"
+
+namespace mcc::agent {
+
+enum class ToolMode { ToolCalling, StructuredJson };
+const char* to_string(ToolMode m);
+
+struct CapabilityReport {
+  std::string model;
+  bool reachable = false;
+  bool model_present = false;
+  bool text_ok = false;
+  bool vision_ok = false;
+  bool tools_ok = false;
+  ToolMode mode = ToolMode::StructuredJson;
+  std::vector<std::string> notes;
+  std::chrono::milliseconds elapsed{0};
+
+  bool online() const { return reachable && model_present && text_ok; }
+  std::string summary() const;  // one line for the UI
+  nlohmann::json to_json() const;
+};
+
+// Runs the checks in order; a failure is recorded, never thrown.
+CapabilityReport probe_capabilities(const VlmClient& client);
+
+// The image used by the vision check: a solid blue square on white (PNG bytes).
+std::string probe_image_png();
+
+}  // namespace mcc::agent

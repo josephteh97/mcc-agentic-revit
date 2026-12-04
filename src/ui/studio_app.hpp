@@ -10,6 +10,8 @@
 #include <thread>
 #include <vector>
 
+#include "agent/probe.hpp"
+#include "agent/vlm_client.hpp"
 #include "core/config.hpp"
 #include "mcp/drawing_tools.hpp"
 #include "ui/drawing_viewer.hpp"
@@ -42,6 +44,8 @@ class StudioApp {
     std::optional<std::filesystem::path> ui_capture;  // save the app window to PNG once idle, then exit
     std::optional<SnapshotRequest> snapshot;       // render, write PNG and exit (hidden window)
     std::wstring pipe_name = mcp::kDefaultPipeName;  // MCP named pipe
+    bool probe_agent = true;                       // run the VLM capability probe on start
+    std::optional<std::string> model_override;     // VLM model id instead of config/studio.json
   };
 
   int run(const Options& opts);
@@ -60,6 +64,8 @@ class StudioApp {
   void start_mcp(const std::wstring& pipe_name);
   void add_drawings(const std::vector<std::filesystem::path>& files);
   void detect_grids_async(const std::string& sheet_id);
+  void probe_agent_async();
+  void draw_chat();
 
   // panels
   void draw_menu();
@@ -99,6 +105,12 @@ class StudioApp {
   std::atomic<bool> detecting_{false};
   std::optional<std::filesystem::path> ui_capture_;
   int frame_count_ = 0;
+
+  // agent (VLM) status
+  agent::VlmConfig vlm_cfg_;
+  std::thread probe_thread_;
+  std::atomic<bool> probing_{false};
+  std::optional<agent::CapabilityReport> capabilities_;  // written on the UI thread only
 };
 
 }  // namespace mcc::ui

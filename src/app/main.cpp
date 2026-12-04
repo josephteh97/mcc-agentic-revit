@@ -1,16 +1,21 @@
 // MCC BIM Studio entry point.
 //   MccBimStudio.exe [project.mccbim] [--demo] [--drawing file.pdf]... [--detect-grids] [--pipe PIPE_NAME]
+//                    [--model OLLAMA_MODEL] [--no-agent]
 //   MccBimStudio.exe [project.mccbim] [--demo] --snapshot out.png [--level L2] [--plan] [--size 1600x1000]
+//   MccBimStudio.exe --probe [--model OLLAMA_MODEL]      (prints the VLM capability report as JSON)
 #include <cstdio>
 #include <string>
 
 #include <spdlog/spdlog.h>
 
+#include "agent/probe.hpp"
 #include "app/version.hpp"
+#include "core/config.hpp"
 #include "ui/studio_app.hpp"
 
 int main(int argc, char** argv) {
   mcc::ui::StudioApp::Options opts;
+  bool probe_only = false;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     auto next = [&]() -> std::string {
@@ -25,6 +30,9 @@ int main(int argc, char** argv) {
     else if (a == "--detect-grids") opts.detect_grids = true;
     else if (a == "--ui-capture") opts.ui_capture = std::filesystem::path(next());
     else if (a == "--pipe") { std::string v = next(); opts.pipe_name.assign(v.begin(), v.end()); }  // ASCII pipe names
+    else if (a == "--model") opts.model_override = next();
+    else if (a == "--no-agent") opts.probe_agent = false;
+    else if (a == "--probe") probe_only = true;
     else if (a == "--snapshot") { opts.snapshot.emplace(); opts.snapshot->output = next(); }
     else if (a == "--level") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->level = next(); }
     else if (a == "--plan") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->plan = true; }
@@ -42,6 +50,21 @@ int main(int argc, char** argv) {
     spdlog::error("--level/--plan/--size need --snapshot PATH");
     return 64;
   }
+
+  if (probe_only) {
+    auto cfg = mcc::core::load_config(mcc::core::find_app_root());
+    auto vlm = mcc::agent::VlmConfig::from_json(cfg.raw.value("vlm", nlohmann::json::object()));
+    if (opts.model_override) vlm.model = *opts.model_override;
+    try {
+      auto report = mcc::agent::probe_capabilities(mcc::agent::VlmClient(vlm));
+      std::printf("%s\n", report.to_json().dump(2).c_str());
+      return report.online() ? 0 : 1;
+    } catch (const std::exception& ex) {
+      spdlog::error("{}", ex.what());
+      return 1;
+    }
+  }
+
   spdlog::info("MCC BIM Studio {}", mcc::version());
   return mcc::ui::StudioApp{}.run(opts);
 }

@@ -1,0 +1,55 @@
+#pragma once
+// Asks the VLM for its next action — tool calls or a final answer — in either mode:
+//   ToolCalling:     native OpenAI tool calls
+//   StructuredJson:  the model replies with a JSON object describing the call (fallback for models
+//                    without reliable tool calling)
+// Every proposed call is checked (known tool, valid JSON arguments, input schema). An invalid reply is
+// sent back to the model once with the error; a second invalid reply yields a Failed action.
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "agent/probe.hpp"
+#include "agent/vlm_client.hpp"
+
+namespace mcc::agent {
+
+struct AgentAction {
+  enum class Kind { ToolCalls, Final, Failed };
+  Kind kind = Kind::Failed;
+  std::vector<ToolCall> calls;
+  std::string text;   // final answer (Final) or the model's accompanying text
+  std::string error;  // why it failed (Failed)
+  int attempts = 0;
+};
+
+class ToolCaller {
+ public:
+  ToolCaller(const VlmClient& client, ToolMode mode) : client_(client), mode_(mode) {}
+  ToolMode mode() const { return mode_; }
+
+  // `history` must start with the system prompt. Validation retries are appended to it, so the
+  // conversation the model saw is preserved. mcp_tools is the MCP tools/list array.
+  AgentAction next(std::vector<ChatMessage>& history, const nlohmann::json& mcp_tools) const;
+
+  // Appends the assistant turn for `action` and the tool results (same order as action.calls).
+  void record_results(std::vector<ChatMessage>& history, const AgentAction& action, const std::vector<std::string>& results) const;
+
+  // Text added to the system prompt in StructuredJson mode: the reply format and the tool list.
+  static std::string json_mode_instructions(const nlohmann::json& mcp_tools);
+
+  // Validates one call against the MCP tool list. Returns an error message, or empty when valid.
+  static std::string validate_call(const ToolCall& call, const nlohmann::json& mcp_tools);
+
+  // Parses a StructuredJson reply. Throws std::runtime_error with a message meant for the model.
+  static AgentAction parse_json_reply(const std::string& content);
+
+ private:
+  AgentAction attempt(std::vector<ChatMessage>& history, const nlohmann::json& mcp_tools, ChatResponse& raw) const;
+
+  const VlmClient& client_;
+  ToolMode mode_;
+};
+
+}  // namespace mcc::agent

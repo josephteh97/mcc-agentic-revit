@@ -1,0 +1,166 @@
+#include "agent/tool_caller.hpp"
+
+#include <format>
+#include <stdexcept>
+
+#include "mcp/json_schema.hpp"
+
+namespace mcc::agent {
+
+using nlohmann::json;
+
+namespace {
+
+const json* find_tool(const json& mcp_tools, const std::string& name) {
+  for (const auto& t : mcp_tools)
+    if (t.value("name", "") == name) return &t;
+  return nullptr;
+}
+
+// Pulls the first {...} object out of text that may carry prose or ``` fences around it.
+std::string extract_json_object(const std::string& s) {
+  auto b = s.find('{');
+  auto e = s.rfind('}');
+  if (b == std::string::npos || e == std::string::npos || e < b) return s;
+  return s.substr(b, e - b + 1);
+}
+
+}  // namespace
+
+std::string ToolCaller::validate_call(const ToolCall& call, const json& mcp_tools) {
+  const json* tool = find_tool(mcp_tools, call.name);
+  if (!tool) return std::format("unknown tool '{}'", call.name);
+  if (!call.arguments_valid_json) return std::format("arguments for '{}' are not valid JSON: {}", call.name, call.arguments_raw.substr(0, 200));
+  if (!call.arguments.is_object()) return std::format("arguments for '{}' must be a JSON object", call.name);
+  if (auto err = mcp::validate_schema(tool->value("inputSchema", json::object()), call.arguments))
+    return std::format("invalid arguments for '{}': {}", call.name, *err);
+  return {};
+}
+
+std::string ToolCaller::json_mode_instructions(const json& mcp_tools) {
+  std::string out =
+      "\n\n## How to reply\n"
+      "Reply with ONE JSON object and nothing else. Either call tools:\n"
+      "{\"action\": \"call_tools\", \"calls\": [{\"tool\": \"<name>\", \"arguments\": {...}}], \"note\": \"<why>\"}\n"
+      "or give your final answer:\n"
+      "{\"action\": \"final\", \"answer\": \"<text for the user>\"}\n"
+      "Arguments must match the tool's input schema exactly.\n\n## Tools\n";
+  for (const auto& t : mcp_tools)
+    out += std::format("- {}: {}\n  input schema: {}\n", t.value("name", ""), t.value("description", ""),
+                       t.value("inputSchema", json::object()).dump());
+  return out;
+}
+
+AgentAction ToolCaller::parse_json_reply(const std::string& content) {
+  json j = json::parse(extract_json_object(content), nullptr, false);
+  if (j.is_discarded() || !j.is_object()) throw std::runtime_error("your reply was not a JSON object");
+  AgentAction a;
+  std::string action = j.value("action", "");
+  if (action == "final" || (action.empty() && j.contains("answer"))) {
+    if (!j.contains("answer") || !j["answer"].is_string()) throw std::runtime_error("a final reply needs a string 'answer'");
+    a.kind = AgentAction::Kind::Final;
+    a.text = j["answer"];
+    return a;
+  }
+  json calls = json::array();
+  if (j.contains("calls") && j["calls"].is_array()) calls = j["calls"];
+  else if (j.contains("tool")) calls.push_back(j);  // single-call shorthand {"tool":..., "arguments":...}
+  if (calls.empty()) throw std::runtime_error("reply must have action 'call_tools' with a 'calls' list, or action 'final' with an 'answer'");
+  a.kind = AgentAction::Kind::ToolCalls;
+  a.text = j.value("note", "");
+  int n = 0;
+  for (const auto& c : calls) {
+    if (!c.is_object() || !c.contains("tool") || !c["tool"].is_string()) throw std::runtime_error("each call needs a 'tool' name");
+    ToolCall tc;
+    tc.id = std::format("json_call_{}", n++);
+    tc.name = c["tool"];
+    tc.arguments = c.value("arguments", json::object());
+    tc.arguments_raw = tc.arguments.dump();
+    a.calls.push_back(std::move(tc));
+  }
+  return a;
+}
+
+AgentAction ToolCaller::attempt(std::vector<ChatMessage>& history, const json& mcp_tools, ChatResponse& raw) const {
+  ChatRequestOptions opts;
+  if (mode_ == ToolMode::ToolCalling) opts.tools = openai_tools_from_mcp(mcp_tools);
+  else opts.json_mode = true;
+  raw = client_.chat(history, opts);
+
+  AgentAction a;
+  if (mode_ == ToolMode::ToolCalling) {
+    if (raw.tool_calls.empty()) {
+      a.kind = AgentAction::Kind::Final;
+      a.text = raw.content;
+      return a;
+    }
+    a.kind = AgentAction::Kind::ToolCalls;
+    a.calls = raw.tool_calls;
+    a.text = raw.content;
+  } else {
+    a = parse_json_reply(raw.content);  // throws with a message for the model
+  }
+  for (const auto& c : a.calls)
+    if (auto err = validate_call(c, mcp_tools); !err.empty()) throw std::runtime_error(err);
+  return a;
+}
+
+AgentAction ToolCaller::next(std::vector<ChatMessage>& history, const json& mcp_tools) const {
+  std::string last_error;
+  for (int attempt_no = 1; attempt_no <= 2; ++attempt_no) {
+    ChatResponse raw;
+    try {
+      AgentAction a = attempt(history, mcp_tools, raw);
+      a.attempts = attempt_no;
+      return a;
+    } catch (const VlmError&) {
+      throw;  // transport problems are the caller's to handle (offline, timeout)
+    } catch (const std::exception& ex) {
+      last_error = ex.what();
+      // Show the model what it said and why it was rejected, then let it try once more.
+      ChatMessage said{"assistant", raw.content};
+      if (mode_ == ToolMode::ToolCalling && !raw.tool_calls.empty()) {
+        said.tool_calls = raw.tool_calls;
+        history.push_back(said);
+        for (const auto& c : raw.tool_calls) {
+          std::string err = validate_call(c, mcp_tools);
+          history.push_back(ChatMessage::tool_result(c, err.empty() ? "not executed: another call in this turn was invalid" : "error: " + err));
+        }
+        history.push_back(ChatMessage::user("Your tool call was invalid (" + last_error + "). Fix it and call again."));
+      } else {
+        history.push_back(said);
+        history.push_back(ChatMessage::user("Your reply was invalid (" + last_error + "). Reply again with one valid JSON object only."));
+      }
+    }
+  }
+  AgentAction failed;
+  failed.kind = AgentAction::Kind::Failed;
+  failed.error = last_error;
+  failed.attempts = 2;
+  return failed;
+}
+
+void ToolCaller::record_results(std::vector<ChatMessage>& history, const AgentAction& action,
+                                const std::vector<std::string>& results) const {
+  if (action.kind != AgentAction::Kind::ToolCalls) {
+    if (action.kind == AgentAction::Kind::Final) history.push_back({"assistant", action.text});
+    return;
+  }
+  if (mode_ == ToolMode::ToolCalling) {
+    ChatMessage said{"assistant", action.text};
+    said.tool_calls = action.calls;
+    history.push_back(said);
+    for (std::size_t i = 0; i < action.calls.size(); ++i)
+      history.push_back(ChatMessage::tool_result(action.calls[i], i < results.size() ? results[i] : ""));
+  } else {
+    json calls = json::array();
+    for (const auto& c : action.calls) calls.push_back({{"tool", c.name}, {"arguments", c.arguments}});
+    history.push_back({"assistant", json{{"action", "call_tools"}, {"calls", calls}, {"note", action.text}}.dump()});
+    std::string text = "Tool results:\n";
+    for (std::size_t i = 0; i < action.calls.size(); ++i)
+      text += std::format("- {}: {}\n", action.calls[i].name, i < results.size() ? results[i] : "");
+    history.push_back(ChatMessage::user(text));
+  }
+}
+
+}  // namespace mcc::agent
