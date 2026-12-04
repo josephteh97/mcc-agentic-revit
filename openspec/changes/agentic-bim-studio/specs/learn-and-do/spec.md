@@ -14,6 +14,24 @@ Items at or above the configured confidence threshold (default 0.7) SHALL be bui
 - **WHEN** a beam's confidence is 0.5 and a best guess exists
 - **THEN** the beam is placed as `Unverified` and an open ledger entry references it
 
+### Requirement: Incomplete drawings never stop the build
+Construction drawings are often incomplete. When information the build depends on is missing (for example a level elevation), the runner SHALL NOT block the dependent work: it SHALL build on a stated best guess (for a missing level, a configurable typical storey height, default 4000 mm), mark the guessed elements `Unverified`, open a ledger entry that names the guess, and continue with the rest of the job. Work the agent is sure of SHALL be built `Verified` first.
+
+#### Scenario: Level elevation not on the sheet
+- **WHEN** the plan needs level L2 and no drawing gives its elevation
+- **THEN** L2 and the level above are created at assumed elevations as `Unverified`, a question asks for the real elevations, and columns, walls, beams and slabs on L2 are still built
+
+#### Scenario: The answer fixes the guess
+- **WHEN** the user answers "L2 is at 4500 mm, L3 at 9000 mm"
+- **THEN** after the teaching summary is confirmed the existing levels are moved to those elevations and set `Verified`, and the elements on them follow
+
+### Requirement: Questions the user cannot answer
+The user SHALL be able to say a question cannot be answered (a "Can't answer" button, or an answer such as "I don't know"). The best guess SHALL then be kept with status `Assumed`, shown in its own colour (distinct from `Unverified` orange and the pink highlight), exported with that status, and the ledger entry SHALL be closed as `unanswerable`. Assumed elements SHALL be listed in the completion report.
+
+#### Scenario: User cannot give the elevation
+- **WHEN** the user presses "Can't answer" on the L2 elevation question
+- **THEN** L2 keeps its assumed elevation with status `Assumed` (purple), the question closes, and the report lists it as assumed
+
 ### Requirement: Corrections become lessons
 When the user answers an uncertainty or gives a correction in chat, the agent SHALL propose a lesson with a scope (`project`, `drawing_family` or `global`), a trigger, a rule and an example. The lesson SHALL be saved after the user confirms it.
 

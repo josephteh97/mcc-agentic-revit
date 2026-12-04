@@ -133,6 +133,9 @@ A Revit-style view cube sits in the 3D viewport's top-right corner, so checking 
 - **Agent.** The same named views (`front`, `top`, `front-right`, `top-front-left`, ...) are accepted by `snapshot_view`, so the agent's self-check and the user's check look at the model the same way.
 - *Alternative:* only the orbit mouse controls. Rejected: they are hard to use for straight elevations, and users coming from Revit expect the cube.
 
+### D14. Incomplete drawings: build on guesses, ask, assume
+Drawings are often incomplete, so a missing fact must not stop the job. The runner builds what is sure first. Where a dependency is missing (a level elevation, a bay not figured), it builds on a stated best guess marked `Unverified` (orange) and asks one question naming the guess. A confirmed answer corrects the guess in place (update, not re-create) and sets it `Verified`. If the user cannot answer, the guess is kept as `Assumed` (purple), so the model is complete and honest about what nobody could confirm. *Why:* blocking on every gap leaves an empty model (live MRS run: nothing beyond the grid was built because L2 had no elevation).
+
 ## Risks / Trade-offs
 
 - **[27B SEA-LION on a 4 GB GPU mostly runs on CPU, so turns are slow, and Revit + the model together strain 32 GB RAM]**

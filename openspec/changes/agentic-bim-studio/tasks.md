@@ -109,6 +109,14 @@
 - [x] 12.7 Offer a lesson when an edit corrects a systematic mistake (learn-and-do confirm flow)
 - [x] 12.8 Tests: id-buffer resolution, proposal-before-change, one-step undo, evidence and attachment stored, external-screenshot confirm path (mock VLM)
 
+## 13. Incomplete drawings: build on guesses, ask, assume
+
+- [ ] 13.1 `Assumed` status: model, serialisation, MCP enums (threshold rule keeps Assumed), own colour in the viewport, IFC `Pset_MCC_Agent`, Properties, model summary counts
+- [ ] 13.2 Missing levels: the runner creates them at an assumed storey height (`agent.assumed_storey_height_mm`, default 4000) as Unverified with a question, and the build continues
+- [ ] 13.3 A confirmed answer updates existing levels/elements (set_properties) instead of failing on "already exists"; they become Verified
+- [ ] 13.4 "Can't answer" (Uncertainties panel button, "I don't know" answers): ledger `unanswerable`, linked elements Assumed; report lists Assumed elements
+- [ ] 13.5 Tests and a live MRS run; then the head-to-head of qwen3.5:4b and Gemma-SEA-LION 4B VL on the same sheet with a 32k context
+
 ## 11. End-to-end validation
 
 - [ ] 11.1 Choose an evaluation set of CR301 storey sheets with ground-truth counts (with the user)

@@ -23,7 +23,7 @@ Every model mutation SHALL be executed as a command on an undo/redo stack. Comma
 - **THEN** all elements created or changed in that step revert to their prior state
 
 ### Requirement: Provenance tagging
-Every element SHALL carry a `step_id`, a list of evidence references (sheet id, region, quoted text), a confidence value between 0 and 1, and a status of `Verified` or `Unverified`.
+Every element SHALL carry a `step_id`, a list of evidence references (sheet id, region, quoted text), a confidence value between 0 and 1, and a status of `Verified`, `Unverified` (a guess waiting for the user) or `Assumed` (a guess the user could not confirm).
 
 #### Scenario: Query provenance
 - **WHEN** an element is queried
