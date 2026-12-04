@@ -1,0 +1,82 @@
+#pragma once
+// Document = model state + undoable command stack grouped into agent steps.
+//
+// Every mutation happens inside a step (begin_step/commit_step/rollback_step).
+// Elements are keyed by (step_id, key): re-running a step updates its elements
+// in place instead of duplicating them (idempotency).
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "model/types.hpp"
+
+namespace mcc::model {
+
+class Document {
+ public:
+  // ---- types ----
+  void define_type(const ElementType& t);  // upsert by name; recorded in the open step
+  const ElementType* find_type(const std::string& name) const;
+  const std::map<std::string, ElementType>& types() const { return types_; }
+
+  // ---- steps ----
+  void begin_step(const std::string& step_id);
+  void commit_step();
+  void rollback_step();
+  bool in_step() const { return open_.has_value(); }
+  const std::string& open_step_id() const;
+
+  // ---- elements ----
+  // Creates or updates the element identified by (open step id, key). Validates references.
+  ElementId upsert(const std::string& key, ElementData data, Provenance prov = {});
+  void remove(ElementId id);
+  void set_provenance(ElementId id, Provenance prov);
+  const Element* find(ElementId id) const;
+  std::optional<ElementId> find_by_key(const std::string& step_id, const std::string& key) const;
+  const Level* find_level(const std::string& name) const;
+  std::vector<const Element*> elements(std::optional<Category> filter = std::nullopt) const;
+  std::size_t size() const { return elements_.size(); }
+
+  // ---- persistence support ----
+  // Replaces the whole state (no undo history). Used when loading a project file.
+  void restore(std::map<std::string, ElementType> types, std::vector<Element> elements);
+
+  // ---- undo / redo (whole steps) ----
+  bool can_undo() const { return !undo_.empty(); }
+  bool can_redo() const { return !redo_.empty(); }
+  void undo();
+  void redo();
+
+ private:
+  struct ElementChange {
+    ElementId id;
+    std::optional<Element> before, after;
+  };
+  struct TypeChange {
+    std::string name;
+    std::optional<ElementType> before, after;
+  };
+  struct Step {
+    std::string id;
+    std::vector<ElementChange> elements;
+    std::vector<TypeChange> types;
+  };
+
+  void require_step(const char* op) const;
+  void validate(const ElementData& data) const;
+  void put(ElementId id, const std::optional<Element>& e);
+  void put_type(const std::string& name, const std::optional<ElementType>& t);
+  void record(ElementId id, std::optional<Element> before, std::optional<Element> after);
+  void revert(const Step& s);
+  void reapply(const Step& s);
+
+  std::map<ElementId, Element> elements_;
+  std::map<std::string, ElementType> types_;
+  std::map<std::pair<std::string, std::string>, ElementId> key_index_;
+  ElementId next_id_ = 1;
+  std::optional<Step> open_;
+  std::vector<Step> undo_, redo_;
+};
+
+}  // namespace mcc::model

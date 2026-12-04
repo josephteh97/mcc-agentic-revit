@@ -1,27 +1,27 @@
 ## 0. Toolchain prerequisites (user-installed)
 
-- [ ] 0.1 Install Visual Studio 2022 Build Tools with "Desktop development with C++" and the ".NET Framework 4.8 targeting pack"
-- [ ] 0.2 Install CMake (≥ 3.27) and vcpkg; set `VCPKG_ROOT`
-- [ ] 0.3 Confirm `cl`, `cmake`, `vcpkg`, `dotnet`, `python` and `ollama` resolve from a Developer PowerShell
+- [x] 0.1 Install Visual Studio 2022 Build Tools with "Desktop development with C++" and the ".NET Framework 4.8 targeting pack"
+- [x] 0.2 Install CMake (≥ 3.27) and vcpkg; set `VCPKG_ROOT` (installed at `%USERPROFILE%cpkg`, tag 2026.10.16)
+- [x] 0.3 Confirm `cl`, `cmake`, `vcpkg`, `dotnet`, `python` and `ollama` resolve from a Developer PowerShell
 - [ ] 0.4 With user confirmation, rename the stale `%APPDATA%\Autodesk\Revit\Addins\2023\RevitService.addin` to `.disabled`
 
 ## 1. Repository scaffold
 
-- [ ] 1.1 Create `CMakeLists.txt`, `CMakePresets.json` (x64-debug/release, MSVC) and a `vcpkg.json` manifest (imgui[docking,glfw-binding,opengl3-binding], glfw3, glad, nlohmann-json, cpp-httplib, sqlitecpp, spdlog, gtest)
-- [ ] 1.2 Add a PDFium prebuilt binaries fetch step (`cmake/FetchPdfium.cmake`) and link it
-- [ ] 1.3 Create the `src/{app,model,mcp,agent,drawing,export,ui}`, `tools/mcp-stdio-shim`, `addin/MccRvtConverter`, `tests`, `config`, `data` folders and `.gitignore`
-- [ ] 1.4 Fetch `josephteh97/grid-detector` scripts at the commit pinned in `vendor/grid-detector.lock` (`scripts/fetch-grid-detector.ps1`; the full repo is 272 MB, so it is not a submodule) plus a venv bootstrap script (`scripts/setup-grid-venv.ps1`)
-- [ ] 1.5 Add `config/studio.json` with VLM defaults (`http://localhost:11434/v1`, `qwen3.5:4b`), confidence threshold 0.7 and paths
-- [ ] 1.6 Verify an empty app and the test target build with `cmake --build --preset x64-debug`
+- [x] 1.1 Create `CMakeLists.txt`, `CMakePresets.json` (x64-debug/release, MSVC) and a `vcpkg.json` manifest (imgui[docking,glfw-binding,opengl3-binding], glfw3, glad, nlohmann-json, cpp-httplib, sqlitecpp, spdlog, gtest)
+- [x] 1.2 Add a PDFium prebuilt binaries fetch step (`cmake/FetchPdfium.cmake`) and link it
+- [x] 1.3 Create the `src/{app,model,mcp,agent,drawing,export,ui}`, `tools/mcp-stdio-shim`, `addin/MccRvtConverter`, `tests`, `config`, `data` folders and `.gitignore`
+- [x] 1.4 Fetch `josephteh97/grid-detector` scripts at the commit pinned in `vendor/grid-detector.lock` (`scripts/fetch-grid-detector.ps1`; the full repo is 272 MB, so it is not a submodule) plus a venv bootstrap script (`scripts/setup-grid-venv.ps1`)
+- [x] 1.5 Add `config/studio.json` with VLM defaults (`http://localhost:11434/v1`, `qwen3.5:4b`), confidence threshold 0.7 and paths
+- [x] 1.6 Verify an empty app and the test target build with `cmake --build --preset x64-debug`
 
 ## 2. Model core
 
-- [ ] 2.1 Implement element and type records (Level, Grid, Column, Beam, Slab, Wall; rectangle/circle/thickness profiles; material) in mm
-- [ ] 2.2 Implement provenance fields (step_id, evidence, confidence, status)
-- [ ] 2.3 Implement the command stack with step grouping (begin/commit/rollback) and undo/redo
-- [ ] 2.4 Implement step idempotency (re-running a step_id updates instead of duplicating)
-- [ ] 2.5 Implement SQLite `.mccbim` save/load for model, job queue, ledger and checkpoints
-- [ ] 2.6 GoogleTest: creation and validation, rollback, undo, idempotency, save/load round-trip
+- [x] 2.1 Implement element and type records (Level, Grid, Column, Beam, Slab, Wall; rectangle/circle/thickness profiles; material) in mm
+- [x] 2.2 Implement provenance fields (step_id, evidence, confidence, status)
+- [x] 2.3 Implement the command stack with step grouping (begin/commit/rollback) and undo/redo
+- [x] 2.4 Implement step idempotency (re-running a step_id updates instead of duplicating)
+- [x] 2.5 Implement SQLite `.mccbim` save/load for model, job queue, ledger and checkpoints
+- [x] 2.6 GoogleTest: creation and validation, rollback, undo, idempotency, save/load round-trip
 
 ## 3. UI shell and viewport
 

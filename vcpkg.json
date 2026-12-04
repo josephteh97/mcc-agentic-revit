@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "mcc-bim-studio",
+  "version": "0.1.0",
+  "description": "MCC BIM Studio: agentic structural modeller with embedded MCP",
+  "dependencies": [
+    { "name": "imgui", "features": [ "docking-experimental", "glfw-binding", "opengl3-binding" ] },
+    "glfw3",
+    "glad",
+    "glm",
+    "nlohmann-json",
+    "cpp-httplib",
+    "sqlitecpp",
+    "spdlog",
+    "gtest"
+  ]
+}

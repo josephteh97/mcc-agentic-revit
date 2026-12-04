@@ -15,3 +15,5 @@ config/*.local.json
 # Runtime data
 data/*.sqlite
 *.mccbim
+vendor/.venv-grid/
+vendor/grid-detector/
