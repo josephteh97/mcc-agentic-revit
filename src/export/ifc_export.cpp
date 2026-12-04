@@ -21,6 +21,7 @@ struct Ctx {
   const Document& doc;
   std::string seed;  // project name, salts GlobalIds
   Id origin3 = 0, dir_z = 0, dir_x = 0, origin2 = 0, body = 0, footprint = 0;
+  Id place2 = 0;  // shared profile Position: optional in IFC4, but Revit 2023's importer reports it as missing
   std::map<std::string, Id> storey_place, storey;  // by level name
   std::map<std::string, double> elevation;
   std::map<std::string, std::vector<Id>> contained;  // level -> products
@@ -86,10 +87,11 @@ void add_psets(Ctx& c, Id product, const Element& e, const char* common_pset) {
 
 Id profile_for(Ctx& c, const ElementType& t, double depth_override_x = 0, double depth_override_y = 0) {
   const Profile& p = t.profile;
+  if (!c.place2) c.place2 = c.w.add("IFCAXIS2PLACEMENT2D", std::format("{},$", S::ref(c.origin2)));
   if (p.kind == ProfileKind::Circle)
-    return c.w.add("IFCCIRCLEPROFILEDEF", std::format(".AREA.,{},$,{}", S::str(t.name), S::real(p.diameter / 2)));
+    return c.w.add("IFCCIRCLEPROFILEDEF", std::format(".AREA.,{},{},{}", S::str(t.name), S::ref(c.place2), S::real(p.diameter / 2)));
   double x = depth_override_x ? depth_override_x : p.width, y = depth_override_y ? depth_override_y : p.depth;
-  return c.w.add("IFCRECTANGLEPROFILEDEF", std::format(".AREA.,{},$,{},{}", S::str(t.name), S::real(x), S::real(y)));
+  return c.w.add("IFCRECTANGLEPROFILEDEF", std::format(".AREA.,{},{},{},{}", S::str(t.name), S::ref(c.place2), S::real(x), S::real(y)));
 }
 
 // Registers the product under its type (creating the IfcXxxType on first use), storey and material.

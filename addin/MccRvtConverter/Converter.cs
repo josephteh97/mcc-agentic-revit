@@ -30,7 +30,14 @@ namespace Mcc.RvtConverter
                 return PipeServer.Error("output must be a .rvt file: " + rvt);
             Directory.CreateDirectory(Path.GetDirectoryName(rvt));
 
-            var options = new IFCImportOptions { Action = IFCImportAction.Open, Intent = IFCImportIntent.Reference };
+            // Same options as Revit's own File > Open > IFC (journal: Intent 0 = Parametric, AutoJoin, Correct Off Axis).
+            // Reference intent goes through "Open IFC Reference File", which crashed in plan-topology regeneration
+            // in Revit 2023 (seen live on 2026-12-04) even for a near-empty IFC.
+            var options = new IFCImportOptions
+            {
+                Action = IFCImportAction.Open, Intent = IFCImportIntent.Parametric,
+                AutoJoin = true, AutocorrectOffAxisLines = true
+            };
             DateTime start = DateTime.Now;
             Document doc = app.OpenIFCDocument(ifc, options);
             if (doc == null) return PipeServer.Error("Revit could not open the IFC file: " + ifc);

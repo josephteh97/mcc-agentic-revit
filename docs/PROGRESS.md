@@ -110,7 +110,9 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
   `PipeServer` on `\\.\pipe\mcc-rvt-converter` (current user only, network denied, one instance: a second Revit with
   the add-in fails to start it and logs why). Newline JSON: `{"op":"health"}` / `{"op":"convert","ifc":..,"rvt":..,"timeout_s":..}`.
   Work goes to Revit's main thread through an `ExternalEvent` queue; the pipe thread waits for the result.
-- `Converter`: `OpenIFCDocument` (Open, Reference intent) → count Structural Columns / Framing / Floors / Walls / Grids /
+- `Converter`: `OpenIFCDocument` (Open, **Parametric** intent, AutoJoin, correct off-axis: the same options as Revit's
+  File > Open > IFC, read from the journal; **Reference intent crashes Revit 2023** in plan-topology regeneration and
+  fails with "Importer could not finalize the import process", even for a near-empty IFC) → count Structural Columns / Framing / Floors / Walls / Grids /
   Levels / Generic Models → list generic models with their IFC class and our `ElementKey`/`StepId` (from `Pset_MCC_Agent`)
   → `SaveAs` (overwrite) → close. The template is Revit's own IFC import template (`DefaultIFCProjectTemplate`, read-only
   in the API) and is reported back, with the category mapping table path. Log: `%TEMP%\MccRvtConverter.log`.
@@ -118,11 +120,15 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
   single-Revit guard (exactly one `Revit.exe`, version 2023 from its file version) → IFC export on the model thread →
   health (add-in must report Revit 2023) → convert → `check_category_mapping`. Mismatches become an uncertainty pointing
   at our elements. Without Revit/add-in the IFC is still written and the error says what is needed. Config: `revit.*`.
-- **Not done yet (needs the user's OK):** `addin\build_and_deploy.ps1 -Deploy` (installs into
-  `%APPDATA%\Autodesk\Revit\Addins\2023\`, Revit closed) and `-DisableStaleRevitService` (task 0.4). Then the live
-  round trip (task 11.5): start Revit 2023, `MccBimStudio.exe --demo --export-rvt <path>.rvt`, check the counts.
-- Unverified until that live run: whether Revit's IFC import maps our IfcBeam/IfcSlab to Structural Framing/Floors
-  (the flag will say if not), and that `OpenIFCDocument` works from an ExternalEvent with no document open.
+- **Installed** for the user (2026-12-04, with their OK) via `addin\build_and_deploy.ps1 -Deploy` (Revit must be closed).
+  **Live round trip passed** (demo storey, Revit 2023, no project open): `MccBimStudio.exe --demo --export-rvt
+  data\exports\demo.rvt` → 6.3 MB `.rvt` in 8 s; Structural Columns 32, Structural Framing 48, Floors 2, Walls 2,
+  Grids 8, Levels 3, Generic Models 0 (all elements import as DirectShapes in the right categories). The user also
+  opened the IFC by hand and the frame looks right in plan and 3D. Task 11.5 still needs a CR301 eval-set model.
+- Revit 2023's importer logs a missing profile `Position` as an ERROR (optional in IFC4); the IFC writer now always
+  writes one, and the import log is clean.
+- Still pending (needs the user's OK): `-DisableStaleRevitService` (task 0.4): the stale `RevitService.addin` shows a
+  load-error dialog at every Revit start, and while any dialog is open Revit won't run the add-in's work (requests wait).
 
 ## Next: group 12 — screenshot-guided edits
 
