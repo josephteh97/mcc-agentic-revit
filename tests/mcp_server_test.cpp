@@ -1,0 +1,158 @@
+#include <gtest/gtest.h>
+
+#include <set>
+
+#include "mcp/model_tools.hpp"
+#include "mcp/server.hpp"
+#include "model/demo.hpp"
+
+using namespace mcc;
+using nlohmann::json;
+
+namespace {
+
+json rpc(mcp::McpServer& s, const std::string& method, json params = json::object(), int id = 1) {
+  auto r = s.handle({{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}});
+  return r ? *r : json(nullptr);
+}
+
+json call(mcp::McpServer& s, const std::string& tool, json args) {
+  return rpc(s, "tools/call", {{"name", tool}, {"arguments", args}})["result"];
+}
+
+struct Fixture : ::testing::Test {
+  model::Document doc;
+  mcp::McpServer server{"mcc-bim-studio", "test"};
+  void SetUp() override {
+    mcp::register_model_tools(server, doc);
+    model::build_demo_storey(doc);  // levels L1..L3, grids A-D / 1-4, types
+  }
+};
+
+}  // namespace
+
+TEST(McpProtocol, InitializeAndNotifications) {
+  mcp::McpServer s("mcc-bim-studio", "0.1.0");
+  json r = rpc(s, "initialize", {{"protocolVersion", "2025-06-18"}, {"capabilities", json::object()},
+                                 {"clientInfo", {{"name", "t"}, {"version", "1"}}}});
+  EXPECT_EQ(r["result"]["protocolVersion"], "2025-06-18");
+  EXPECT_EQ(r["result"]["serverInfo"]["name"], "mcc-bim-studio");
+  EXPECT_TRUE(r["result"]["capabilities"].contains("tools"));
+  EXPECT_FALSE(s.handle({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}).has_value());
+  EXPECT_EQ(rpc(s, "ping")["result"], json::object());
+}
+
+TEST(McpProtocol, Errors) {
+  mcp::McpServer s("x", "1");
+  EXPECT_EQ(rpc(s, "nope")["error"]["code"], -32601);
+  EXPECT_EQ(json::parse(*s.handle_line("{not json"))["error"]["code"], -32700);
+  EXPECT_EQ(json::parse(*s.handle_line("[]"))["error"]["code"], -32600);
+  EXPECT_EQ(rpc(s, "tools/call", {{"name", "missing"}})["error"]["code"], -32602);
+  EXPECT_EQ((*s.handle({{"id", 3}, {"method", "ping"}}))["error"]["code"], -32600);  // no jsonrpc field
+}
+
+TEST_F(Fixture, ToolListHasCatalogue) {
+  std::set<std::string> names;
+  const json list = rpc(server, "tools/list");
+  for (const auto& t : list["result"]["tools"]) {
+    names.insert(t["name"]);
+    EXPECT_EQ(t["inputSchema"]["type"], "object");
+  }
+  for (const char* n : {"begin_step", "commit_step", "rollback_step", "create_levels", "create_grids", "define_type",
+                        "place_columns", "create_beams", "create_slabs", "create_walls", "set_properties",
+                        "query_elements", "delete_elements", "snapshot_view", "get_model_summary"})
+    EXPECT_TRUE(names.contains(n)) << n;
+}
+
+TEST_F(Fixture, SchemaViolationIsToolErrorAndModelUnchanged) {
+  auto before = doc.size();
+  json r = call(server, "place_columns", {{"columns", {{{"type", "C1 800x800"}, {"base_level", "L1"}}}}});
+  EXPECT_TRUE(r["isError"]);
+  EXPECT_NE(r["content"][0]["text"].get<std::string>().find("top_level"), std::string::npos);
+  EXPECT_EQ(doc.size(), before);
+  EXPECT_TRUE(call(server, "create_levels", {{"levels", {{{"name", "L9"}, {"elevation", 1}, {"bogus", 1}}}}})["isError"]);
+}
+
+TEST_F(Fixture, BatchPlacementReportsPerItemErrors) {
+  json r = call(server, "place_columns",
+                {{"step_id", "L1-extra"},
+                 {"columns",
+                  {{{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"x", 100000}, {"y", 0}},
+                   {{"type", "C9 missing"}, {"base_level", "L1"}, {"top_level", "L2"}, {"x", 101000}, {"y", 0}},
+                   {{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"at_grid", {"A", "1"}},
+                    {"status", "Unverified"}, {"confidence", 0.4},
+                    {"evidence", {{{"sheet_id", "S-201"}, {"quote", "C1"}}}}}}}});
+  ASSERT_FALSE(r["isError"]);
+  auto sc = r["structuredContent"];
+  EXPECT_EQ(sc["ok_count"], 2);
+  EXPECT_EQ(sc["error_count"], 1);
+  EXPECT_FALSE(sc["results"][1]["ok"]);
+  EXPECT_NE(sc["results"][1]["error"].get<std::string>().find("C9 missing"), std::string::npos);
+  EXPECT_EQ(sc["step_id"], "L1-extra");
+  EXPECT_FALSE(doc.in_step());
+
+  // at_grid ['A','1'] is the origin in the demo
+  const auto* e = doc.find(sc["results"][2]["element_id"].get<model::ElementId>());
+  const auto& c = std::get<model::Column>(e->data);
+  EXPECT_DOUBLE_EQ(c.position.x, 0);
+  EXPECT_DOUBLE_EQ(c.position.y, 0);
+  EXPECT_EQ(e->provenance.status, model::Status::Unverified);
+  EXPECT_EQ(e->provenance.evidence.at(0).sheet_id, "S-201");
+}
+
+TEST_F(Fixture, RerunSameStepIsIdempotent) {
+  json args = {{"step_id", "beams-L2"},
+               {"beams", {{{"type", "B1 400x700"}, {"level", "L2"}, {"start", {{"grid", {"A", "1"}}}}, {"end", {{"grid", {"B", "1"}}}}, {"key", "B-A1-B1"}}}}};
+  auto before = doc.size();
+  EXPECT_EQ(call(server, "create_beams", args)["structuredContent"]["results"][0]["action"], "created");
+  EXPECT_EQ(call(server, "create_beams", args)["structuredContent"]["results"][0]["action"], "updated");
+  EXPECT_EQ(doc.size(), before + 1);
+}
+
+TEST_F(Fixture, ExplicitStepsAndRollback) {
+  auto before = doc.size();
+  EXPECT_FALSE(call(server, "begin_step", {{"step_id", "trial"}})["isError"]);
+  call(server, "create_walls", {{"walls", {{{"type", "W1 300"}, {"base_level", "L1"}, {"top_level", "L2"}, {"start", {0, 0}}, {"end", {3000, 0}}}}}});
+  EXPECT_TRUE(doc.in_step());  // tool used the open step, did not commit it
+  EXPECT_TRUE(call(server, "create_walls", {{"step_id", "other"}, {"walls", {{{"type", "W1 300"}, {"base_level", "L1"}, {"top_level", "L2"}, {"start", {0, 0}}, {"end", {1, 0}}}}}})["isError"]);
+  EXPECT_FALSE(call(server, "rollback_step", json::object())["isError"]);
+  EXPECT_EQ(doc.size(), before);
+}
+
+TEST_F(Fixture, SetPropertiesQueryAndDelete) {
+  json q = call(server, "query_elements", {{"category", "Column"}, {"level", "L1"}, {"limit", 1}});
+  auto sc = q["structuredContent"];
+  EXPECT_EQ(sc["count"], 16);
+  EXPECT_TRUE(sc["truncated"]);
+  auto id = sc["elements"][0]["id"].get<model::ElementId>();
+  EXPECT_TRUE(sc["elements"][0].contains("bbox"));
+
+  json r = call(server, "set_properties", {{"updates", {{{"element_id", id}, {"data", {{"rotation_deg", 45}}}, {"status", "Unverified"}}}}});
+  EXPECT_EQ(r["structuredContent"]["ok_count"], 1);
+  EXPECT_DOUBLE_EQ(std::get<model::Column>(doc.find(id)->data).rotation_deg, 45);
+  EXPECT_EQ(call(server, "query_elements", {{"status", "Unverified"}})["structuredContent"]["count"], 1);
+
+  EXPECT_EQ(call(server, "delete_elements", {{"ids", {id}}})["structuredContent"]["results"][0]["action"], "deleted");
+  EXPECT_EQ(doc.find(id), nullptr);
+}
+
+TEST_F(Fixture, DefineTypeValidatesProfile) {
+  json good = {{"name", "C5 600x600"}, {"category", "Column"}, {"profile", {{"kind", "rectangle"}, {"width", 600}, {"depth", 600}}}};
+  json bad = {{"name", "bad"}, {"category", "Slab"}, {"profile", {{"kind", "rectangle"}, {"width", 1}, {"depth", 1}}}};
+  json r = call(server, "define_type", {{"types", json::array({good, bad})}});
+  EXPECT_EQ(r["structuredContent"]["ok_count"], 1);
+  EXPECT_EQ(r["structuredContent"]["error_count"], 1);
+  EXPECT_NE(doc.find_type("C5 600x600"), nullptr);
+}
+
+TEST_F(Fixture, SnapshotNeedsWindow) {
+  EXPECT_TRUE(call(server, "snapshot_view", json::object())["isError"]);
+}
+
+TEST_F(Fixture, CaseSensitiveGridLabels) {
+  call(server, "create_grids", {{"grids", {{{"label", "a"}, {"start", {600, -1000}}, {"end", {600, 30000}}}}}});
+  json col = {{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"at_grid", {"a", "2"}}};
+  json r = call(server, "place_columns", {{"columns", json::array({col})}});
+  auto id = r["structuredContent"]["results"][0]["element_id"].get<model::ElementId>();
+  EXPECT_DOUBLE_EQ(std::get<model::Column>(doc.find(id)->data).position.x, 600);  // 'a', not 'A'
+}

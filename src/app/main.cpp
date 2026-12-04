@@ -1,5 +1,5 @@
 // MCC BIM Studio entry point.
-//   MccBimStudio.exe [project.mccbim] [--demo]
+//   MccBimStudio.exe [project.mccbim] [--demo] [--pipe PIPE_NAME]
 //   MccBimStudio.exe [project.mccbim] [--demo] --snapshot out.png [--level L2] [--plan] [--size 1600x1000]
 #include <cstdio>
 #include <string>
@@ -21,6 +21,7 @@ int main(int argc, char** argv) {
       return argv[++i];
     };
     if (a == "--demo") opts.demo = true;
+    else if (a == "--pipe") { std::string v = next(); opts.pipe_name.assign(v.begin(), v.end()); }  // ASCII pipe names
     else if (a == "--snapshot") { opts.snapshot.emplace(); opts.snapshot->output = next(); }
     else if (a == "--level") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->level = next(); }
     else if (a == "--plan") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->plan = true; }

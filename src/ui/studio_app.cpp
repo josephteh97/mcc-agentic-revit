@@ -19,6 +19,7 @@
 #include <spdlog/spdlog.h>
 
 #include "app/version.hpp"
+#include "mcp/model_tools.hpp"
 #include "model/demo.hpp"
 #include "model/geometry.hpp"
 #include "model/project_file.hpp"
@@ -97,6 +98,8 @@ bool StudioApp::init_window(bool visible) {
 }
 
 void StudioApp::shutdown() {
+  if (pipe_) pipe_->stop();
+  dispatcher_.stop();
   if (ImGui::GetCurrentContext()) {
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -137,6 +140,7 @@ int StudioApp::run(const Options& opts) {
       spdlog::info("snapshot written: {}", opts.snapshot->output.string());
     }
   } else {
+    start_mcp(opts.pipe_name);
     while (!glfwWindowShouldClose(window_)) frame();
   }
   shutdown();
@@ -158,7 +162,7 @@ void StudioApp::sync_scene() {
   if (render_opts_.selected && !doc_.find(render_opts_.selected)) render_opts_.selected = 0;
 }
 
-bool StudioApp::snapshot(const SnapshotRequest& req, std::string* error) {
+std::optional<std::string> StudioApp::render_png(const SnapshotRequest& req, std::string* error) {
   sync_scene();
   OrbitCamera cam = camera_;
   cam.plan = req.plan;
@@ -176,8 +180,8 @@ bool StudioApp::snapshot(const SnapshotRequest& req, std::string* error) {
     box.add(g.b);
   }
   if (!box.valid()) {
-    if (error) *error = "nothing to render";
-    return false;
+    if (error) *error = req.level.empty() ? "the model is empty" : "nothing on level '" + req.level + "'";
+    return std::nullopt;
   }
   cam.fit(box);
   RenderTarget target;
@@ -186,11 +190,49 @@ bool StudioApp::snapshot(const SnapshotRequest& req, std::string* error) {
   renderer_.render(cam, req.width, req.height, ro);
   auto px = target.read_rgba();
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  if (!write_png(req.output.string(), req.width, req.height, px)) {
+  return encode_png(req.width, req.height, px);
+}
+
+bool StudioApp::snapshot(const SnapshotRequest& req, std::string* error) {
+  auto png = render_png(req, error);
+  if (!png) return false;
+  FILE* f = _wfopen(req.output.c_str(), L"wb");
+  if (!f || std::fwrite(png->data(), 1, png->size(), f) != png->size()) {
+    if (f) std::fclose(f);
     if (error) *error = "could not write " + req.output.string();
     return false;
   }
+  std::fclose(f);
   return true;
+}
+
+void StudioApp::start_mcp(const std::wstring& pipe_name) {
+  dispatcher_.set_owner_thread();
+  mcp_ = std::make_unique<mcp::McpServer>("mcc-bim-studio", std::string(version()), &dispatcher_);
+  mcp::ModelToolHooks hooks;
+  hooks.on_change = [this] { dirty_ = true; };
+  hooks.snapshot_png = [this](const mcp::SnapshotParams& p, std::string* err) {
+    SnapshotRequest r;
+    r.level = p.level;
+    r.plan = p.plan;
+    r.width = p.width;
+    r.height = p.height;
+    return render_png(r, err);
+  };
+  mcp::register_model_tools(*mcp_, doc_, hooks);
+  pipe_ = std::make_unique<mcp::PipeServer>(pipe_name, *mcp_);
+  std::string err;
+  int len = WideCharToMultiByte(CP_UTF8, 0, pipe_name.c_str(), -1, nullptr, 0, nullptr, nullptr);
+  std::string pipe_utf8(len > 0 ? len - 1 : 0, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, pipe_name.c_str(), -1, pipe_utf8.data(), len, nullptr, nullptr);
+  if (pipe_->start(&err)) {
+    mcp_status_ = "MCP: " + pipe_utf8;
+    log("MCP server listening on " + pipe_utf8 + " (current user only, no network)");
+  } else {
+    mcp_status_ = "MCP: unavailable";
+    log("MCP pipe not started: " + err);
+    pipe_.reset();
+  }
 }
 
 // ---------------- file ----------------
@@ -226,6 +268,7 @@ void StudioApp::save_project(const fs::path& p) {
 
 void StudioApp::frame() {
   glfwPollEvents();
+  dispatcher_.run_pending();  // MCP tool calls run here, on the model thread
   sync_scene();
   ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplGlfw_NewFrame();
@@ -334,7 +377,8 @@ void StudioApp::draw_menu() {
     });
     ImGui::EndMenu();
   }
-  ImGui::TextDisabled("  |  %zu elements", doc_.size());
+  ImGui::TextDisabled("  |  %zu elements  |  %s%s", doc_.size(), mcp_status_.c_str(),
+                      pipe_ ? std::format(" ({} client{})", pipe_->client_count(), pipe_->client_count() == 1 ? "" : "s").c_str() : "");
   ImGui::EndMainMenuBar();
 }
 

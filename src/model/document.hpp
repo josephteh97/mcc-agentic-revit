@@ -30,6 +30,8 @@ class Document {
   // ---- elements ----
   // Creates or updates the element identified by (open step id, key). Validates references.
   ElementId upsert(const std::string& key, ElementData data, Provenance prov = {});
+  // Replaces an existing element's data and provenance, keeping its key and originating step_id.
+  void update(ElementId id, ElementData data, Provenance prov);
   void remove(ElementId id);
   void set_provenance(ElementId id, Provenance prov);
   const Element* find(ElementId id) const;

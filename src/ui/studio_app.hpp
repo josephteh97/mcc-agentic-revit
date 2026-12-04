@@ -5,6 +5,11 @@
 #include <optional>
 #include <string>
 
+#include <memory>
+
+#include "mcp/dispatcher.hpp"
+#include "mcp/pipe_server.hpp"
+#include "mcp/server.hpp"
 #include "model/document.hpp"
 #include "ui/camera.hpp"
 #include "ui/renderer.hpp"
@@ -26,12 +31,15 @@ class StudioApp {
     std::optional<std::filesystem::path> project;  // open on start
     bool demo = false;                             // build the demo storey on start
     std::optional<SnapshotRequest> snapshot;       // render, write PNG and exit (hidden window)
+    std::wstring pipe_name = mcp::kDefaultPipeName;  // MCP named pipe
   };
 
   int run(const Options& opts);
 
   // Renders the current model offscreen and writes a PNG. Needs the GL context (main thread).
   bool snapshot(const SnapshotRequest& req, std::string* error);
+  // Same, returning PNG bytes.
+  std::optional<std::string> render_png(const SnapshotRequest& req, std::string* error);
 
  private:
   bool init_window(bool visible);
@@ -39,6 +47,7 @@ class StudioApp {
   void frame();
   void sync_scene();
   void log(std::string msg);
+  void start_mcp(const std::wstring& pipe_name);
 
   // panels
   void draw_menu();
@@ -65,6 +74,11 @@ class StudioApp {
   bool fit_pending_ = true;
   bool layout_built_ = false;
   std::deque<std::string> log_;
+
+  mcp::Dispatcher dispatcher_;
+  std::unique_ptr<mcp::McpServer> mcp_;
+  std::unique_ptr<mcp::PipeServer> pipe_;
+  std::string mcp_status_ = "MCP: off";
 };
 
 }  // namespace mcc::ui

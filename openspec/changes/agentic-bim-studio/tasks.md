@@ -32,13 +32,13 @@
 
 ## 4. Embedded MCP
 
-- [ ] 4.1 JSON-RPC 2.0 + MCP core (`initialize`, `tools/list`, `tools/call`) with JSON Schema argument validation
-- [ ] 4.2 Transport interface; in-process transport; model-thread dispatch queue
-- [ ] 4.3 Named-pipe server `\\.\pipe\mcc-bim-studio-mcp` with a current-user-only ACL
-- [ ] 4.4 `mcc-mcp-stdio.exe` shim relaying stdio ↔ pipe, with a clear error when the app is not running
-- [ ] 4.5 Register model tools (create_levels … rollback_step), with batch semantics and per-item errors
-- [ ] 4.6 GoogleTest: protocol conformance, schema errors, concurrency serialisation; verify no listening sockets
-- [ ] 4.7 Manual check: attach Claude Code to the shim and call `tools/list` and `place_columns`
+- [x] 4.1 JSON-RPC 2.0 + MCP core (`initialize`, `tools/list`, `tools/call`) with JSON Schema argument validation
+- [x] 4.2 Transport interface; in-process transport; model-thread dispatch queue
+- [x] 4.3 Named-pipe server `\\.\pipe\mcc-bim-studio-mcp` with a current-user-only ACL
+- [x] 4.4 `mcc-mcp-stdio.exe` shim relaying stdio ↔ pipe, with a clear error when the app is not running
+- [x] 4.5 Register model tools (create_levels … rollback_step), with batch semantics and per-item errors
+- [x] 4.6 GoogleTest: protocol conformance, schema errors, concurrency serialisation; verify no listening sockets
+- [x] 4.7 Manual check: attach an MCP client to the shim and call `tools/list` and `place_columns` (verified with a scripted stdio MCP client against the live app, incl. snapshot_view; registering the shim in Claude Code is a user config step)
 
 ## 5. Drawing ingestion
 

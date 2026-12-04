@@ -31,7 +31,7 @@ file(GLOB_RECURSE MCC_CORE_SOURCES CONFIGURE_DEPENDS
 add_library(mcc_core STATIC ${MCC_CORE_SOURCES} src/app/version.cpp)
 target_include_directories(mcc_core PUBLIC src)
 target_link_libraries(mcc_core PUBLIC
-  nlohmann_json::nlohmann_json spdlog::spdlog SQLiteCpp httplib::httplib glm::glm pdfium::pdfium)
+  nlohmann_json::nlohmann_json spdlog::spdlog SQLiteCpp httplib::httplib glm::glm pdfium::pdfium advapi32)
 
 # ---- desktop application ----
 file(GLOB_RECURSE MCC_UI_SOURCES CONFIGURE_DEPENDS src/ui/*.cpp)
@@ -51,5 +51,7 @@ file(GLOB_RECURSE MCC_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
 add_executable(mcc_tests ${MCC_TEST_SOURCES})
 target_link_libraries(mcc_tests PRIVATE mcc_core GTest::gtest GTest::gtest_main)
 pdfium_copy_runtime(mcc_tests)
+target_compile_definitions(mcc_tests PRIVATE MCC_SHIM_PATH="$<TARGET_FILE:mcc_mcp_stdio>")
+add_dependencies(mcc_tests mcc_mcp_stdio)
 include(GoogleTest)
 gtest_discover_tests(mcc_tests DISCOVERY_MODE PRE_TEST)

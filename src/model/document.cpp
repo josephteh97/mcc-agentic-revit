@@ -137,6 +137,37 @@ ElementId Document::upsert(const std::string& key, ElementData data, Provenance 
   return e.id;
 }
 
+void Document::update(ElementId id, ElementData data, Provenance prov) {
+  require_step("update");
+  const Element* e = find(id);
+  if (!e) throw ModelError(std::format("element {} does not exist", id));
+  if (e->data.index() != data.index())
+    throw ModelError(std::format("element {} is a {}; its category cannot change", id, to_string(e->category())));
+  validate(data);
+  if (const auto* old_lv = std::get_if<Level>(&e->data)) {
+    const auto& new_lv = std::get<Level>(data);
+    if (new_lv.name != old_lv->name) {
+      if (find_level(new_lv.name)) throw ModelError(std::format("level '{}' already exists", new_lv.name));
+      for (const auto& [_, other] : elements_) {
+        bool uses = std::visit(overloaded{
+                                   [&](const Column& c) { return c.base_level == old_lv->name || c.top_level == old_lv->name; },
+                                   [&](const Beam& b) { return b.level == old_lv->name; },
+                                   [&](const Slab& s) { return s.level == old_lv->name; },
+                                   [&](const Wall& w) { return w.base_level == old_lv->name || w.top_level == old_lv->name; },
+                                   [](const auto&) { return false; },
+                               },
+                               other.data);
+        if (uses) throw ModelError(std::format("level '{}' is used by element {}; cannot rename it", old_lv->name, other.id));
+      }
+    }
+  }
+  Element next = *e;
+  next.data = std::move(data);
+  prov.step_id = e->provenance.step_id;
+  next.provenance = std::move(prov);
+  if (next != *e) record(id, *e, next);
+}
+
 void Document::remove(ElementId id) {
   require_step("remove");
   const Element* e = find(id);

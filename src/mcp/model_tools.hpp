@@ -1,0 +1,30 @@
+#pragma once
+// MCP tools that read and edit the live structural model.
+#include <functional>
+#include <optional>
+#include <string>
+
+#include "mcp/server.hpp"
+#include "model/document.hpp"
+
+namespace mcc::mcp {
+
+struct SnapshotParams {
+  std::string level;  // empty = all
+  bool plan = false;
+  int width = 1280, height = 800;
+};
+
+struct ModelToolHooks {
+  // Renders the model and returns PNG bytes (UI app only). Absent in headless use.
+  std::function<std::optional<std::string>(const SnapshotParams&, std::string* error)> snapshot_png;
+  // Called after any tool changed the document (e.g. to mark the project dirty).
+  std::function<void()> on_change;
+};
+
+// Registers: begin_step, commit_step, rollback_step, create_levels, create_grids, define_type,
+// place_columns, create_beams, create_slabs, create_walls, set_properties, query_elements,
+// delete_elements, snapshot_view, get_model_summary.
+void register_model_tools(McpServer& server, model::Document& doc, ModelToolHooks hooks = {});
+
+}  // namespace mcc::mcp

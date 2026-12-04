@@ -273,6 +273,14 @@ std::optional<model::ElementId> Renderer::pick(const Ray& ray, const RenderOptio
   return best;
 }
 
+std::string encode_png(int w, int h, const std::vector<std::uint8_t>& rgba) {
+  std::string out;
+  stbi_write_png_to_func(
+      [](void* ctx, void* data, int size) { static_cast<std::string*>(ctx)->append(static_cast<const char*>(data), size); },
+      &out, w, h, 4, rgba.data(), w * 4);
+  return out;
+}
+
 bool write_png(const std::string& path, int w, int h, const std::vector<std::uint8_t>& rgba) {
   return stbi_write_png(path.c_str(), w, h, 4, rgba.data(), w * 4) != 0;
 }

@@ -60,6 +60,8 @@ class Renderer {
   model::SceneGeometry scene_;
 };
 
+// Encodes RGBA pixels (top row first) as PNG bytes.
+std::string encode_png(int w, int h, const std::vector<std::uint8_t>& rgba);
 // Writes RGBA pixels (top row first) to a PNG file.
 bool write_png(const std::string& path, int w, int h, const std::vector<std::uint8_t>& rgba);
 
