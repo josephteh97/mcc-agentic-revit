@@ -214,15 +214,73 @@ json to_json(const GridResult& r) {
     }
     return out;
   };
+  // Positions and span per axis, stated outright. Line ENDS in model_grids follow the drawn lines out to
+  // the label bubbles, well past the outer grid lines; a model asked for "the span" will otherwise pick
+  // the largest end coordinate (on the MRS sheet: 37,259 mm instead of 34,500 mm).
+  auto axis_summary = [&](char axis) {
+    json positions = json::array();
+    double lo = 0, hi = 0;
+    bool any = false, all_figured = true;
+    for (const auto& m : r.model) {
+      if (m.axis != axis) continue;
+      double p = axis == 'V' ? m.start[0] : m.start[1];
+      positions.push_back({{"label", m.label}, {"position_mm", p}});
+      lo = any ? std::min(lo, p) : p;
+      hi = any ? std::max(hi, p) : p;
+      any = true;
+      all_figured = all_figured && !m.position_estimated;
+    }
+    std::sort(positions.begin(), positions.end(), [](const json& a, const json& b) { return a["position_mm"] < b["position_mm"]; });
+    // Bays in the same order as the lines (left to right / bottom to top), so the two lists agree.
+    json bays = json::array();
+    for (std::size_t i = 0; i + 1 < positions.size(); ++i) {
+      double d = positions[i + 1]["position_mm"].get<double>() - positions[i]["position_mm"].get<double>();
+      if (d < 0.5) continue;  // two lines at one station (case twins): no bay between them
+      bays.push_back({{"from", positions[i]["label"]}, {"to", positions[i + 1]["label"]}, {"mm", std::round(d)}});
+    }
+    return json{{"lines", positions}, {"bays", bays}, {"span_mm", any ? json(hi - lo) : json(nullptr)}, {"span_figured", any && all_figured}};
+  };
+  json v_axis = axis_summary('V'), h_axis = axis_summary('H');
+
+  std::string summary;
+  if (r.refused) {
+    summary = "No grid: grid-detector refused this sheet (" + r.reason + ").";
+  } else if (r.model.empty()) {
+    summary = std::format("{} vertical and {} horizontal grid lines found, but their spacing could not be established from figured dimensions.", v, h);
+  } else {
+    auto names = [](const json& a) {
+      const auto& l = a["lines"];
+      return l.empty() ? std::string("-") : l.front()["label"].get<std::string>() + " to " + l.back()["label"].get<std::string>();
+    };
+    auto span = [](const json& a) {
+      return std::format("{:.0f} mm{}", a["span_mm"].get<double>(), a["span_figured"].get<bool>() ? "" : " (partly estimated)");
+    };
+    auto bay_list = [](const json& a) {
+      std::string s;
+      for (const auto& b : a["bays"]) s += std::format("{}{}-{} {:.0f}", s.empty() ? "" : ", ", b["from"].get<std::string>(), b["to"].get<std::string>(), b["mm"].get<double>());
+      return s.empty() ? std::string("none") : s;
+    };
+    summary = std::format(
+        "{} vertical grid lines ({}, left to right) span {} between the outermost lines; bays (mm): {}. "
+        "{} horizontal grid lines ({}, bottom to top) span {}; bays (mm): {}. "
+        "The start/end points in model_grids are the drawn line ends, which run past the outer grid lines to the label "
+        "bubbles: they are not the grid span.",
+        v, names(v_axis), span(v_axis), bay_list(v_axis), h, names(h_axis), span(h_axis), bay_list(h_axis));
+  }
+
   return {{"refused", r.refused},
           {"reason", r.reason},
+          {"summary", summary},
           {"v_count", v},
           {"h_count", h},
-          {"v_bays", bay_table('V', r.v_bays)},
-          {"h_bays", bay_table('H', r.h_bays)},
+          {"v_axis", v_axis},
+          {"h_axis", h_axis},
+          // Raw per-station bays from the detector (figured flags, unread bays) — needed when positions
+          // could not be established; otherwise v_axis / h_axis already carry the bays.
+          {"detector_bays", {{"v", bay_table('V', r.v_bays)}, {"h", bay_table('H', r.h_bays)}}},
+          {"model_grids", model},
           {"lines", lines},
           {"scale_ratio", r.scale_ratio ? json(*r.scale_ratio) : json(nullptr)},
-          {"model_grids", model},
           {"notes", r.notes}};
 }
 

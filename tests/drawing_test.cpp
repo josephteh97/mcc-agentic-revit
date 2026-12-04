@@ -212,19 +212,52 @@ TEST(GridDetect, MrsReferenceSheet) {
   // the grid labels exist in the PDF text layer where the detector put them
   EXPECT_FALSE(ds.search("RRC6", false, true, id).empty());
 
-  // the plain bay table the agent reads: 5700 x5 + 6000 (V), 6525 / 2125 / 2800 (H, top to bottom)
+  // the detector's own bay table (per station, top to bottom for H): 5700 x5 + 6000, 6525 / 2125 / 2800
   json t = drawing::to_json(r);
-  ASSERT_EQ(t["v_bays"].size(), 6u);
-  EXPECT_EQ(t["v_bays"][0]["from"], "RRC6 1");
-  EXPECT_EQ(t["v_bays"][0]["to"], "RRC6 2");
-  EXPECT_EQ(t["v_bays"][0]["mm"], 5700);
-  EXPECT_EQ(t["v_bays"][5]["mm"], 6000);
-  EXPECT_TRUE(t["v_bays"][5]["figured"]);
-  ASSERT_EQ(t["h_bays"].size(), 3u);
-  EXPECT_EQ(t["h_bays"][0]["mm"], 6525);
-  EXPECT_EQ(t["h_bays"][1]["mm"], 2125);
-  EXPECT_EQ(t["h_bays"][2]["mm"], 2800);
+  const json& dv = t["detector_bays"]["v"];
+  const json& dh = t["detector_bays"]["h"];
+  ASSERT_EQ(dv.size(), 6u);
+  EXPECT_EQ(dv[0]["from"], "RRC6 1");
+  EXPECT_EQ(dv[0]["mm"], 5700);
+  EXPECT_EQ(dv[5]["mm"], 6000);
+  EXPECT_TRUE(dv[5]["figured"]);
+  ASSERT_EQ(dh.size(), 3u);
+  EXPECT_EQ(dh[0]["mm"], 6525);
   EXPECT_FALSE(t.contains("px_per_mm"));
+
+  // the bays the agent reads: in the same order as the lines (left to right, bottom to top)
+  const json& vb = t["v_axis"]["bays"];
+  const json& hb = t["h_axis"]["bays"];
+  ASSERT_EQ(vb.size(), 6u);
+  EXPECT_EQ(vb[0]["from"], "RRC6 1");
+  EXPECT_EQ(vb[0]["mm"], 5700);
+  EXPECT_EQ(vb[5]["to"], "RRC6 7");
+  EXPECT_EQ(vb[5]["mm"], 6000);
+  ASSERT_EQ(hb.size(), 3u);
+  EXPECT_EQ(hb[0]["from"], "RRC6 A");
+  EXPECT_EQ(hb[0]["to"], "RRC6 B");
+  EXPECT_EQ(hb[0]["mm"], 2800);
+  EXPECT_EQ(hb[1]["mm"], 2125);
+  EXPECT_EQ(hb[2]["to"], "RRC6 D");
+  EXPECT_EQ(hb[2]["mm"], 6525);
+
+  // span between the outermost grid lines, stated outright (not the drawn line ends)
+  EXPECT_DOUBLE_EQ(t["v_axis"]["span_mm"].get<double>(), 34500);
+  EXPECT_DOUBLE_EQ(t["h_axis"]["span_mm"].get<double>(), 11450);
+  EXPECT_TRUE(t["v_axis"]["span_figured"]);
+  EXPECT_EQ(t["v_axis"]["lines"][0]["label"], "RRC6 1");
+  EXPECT_DOUBLE_EQ(t["v_axis"]["lines"][6]["position_mm"].get<double>(), 34500);
+  EXPECT_EQ(t["h_axis"]["lines"][0]["label"], "RRC6 A");  // bottom row at y = 0
+  const std::string summary = t["summary"];
+  EXPECT_NE(summary.find("span 34500 mm"), std::string::npos) << summary;
+  EXPECT_NE(summary.find("span 11450 mm"), std::string::npos) << summary;
+  EXPECT_NE(summary.find("not the grid span"), std::string::npos) << summary;
+  EXPECT_NE(summary.find("RRC6 A-RRC6 B 2800, RRC6 B-RRC6 C 2125, RRC6 C-RRC6 D 6525"), std::string::npos) << summary;
+  EXPECT_NE(summary.find("RRC6 6-RRC6 7 6000"), std::string::npos) << summary;
+  // the drawn ends really do run past the outer lines (that is what misled the model)
+  double max_end = 0;
+  for (const auto& m : r.model) max_end = std::max({max_end, m.start[0], m.end[0]});
+  EXPECT_GT(max_end, 34500 + 1000);
 }
 
 TEST(DrawingTools, McpRoundTrip) {
