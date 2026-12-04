@@ -18,3 +18,4 @@ data/*.sqlite
 vendor/.venv-grid/
 vendor/grid-detector/
 imgui.ini
+data/test-plan/
