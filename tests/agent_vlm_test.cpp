@@ -11,89 +11,14 @@
 #include "agent/prompts.hpp"
 #include "agent/tool_caller.hpp"
 #include "agent/vlm_client.hpp"
+#include "mock_vlm.hpp"
 
 using namespace mcc::agent;
 using nlohmann::json;
 
 namespace {
 
-// In-process OpenAI-compatible server for tests (loopback only, test process only).
-class MockServer {
- public:
-  using Handler = std::function<json(const json& request)>;
-  explicit MockServer(Handler h, std::vector<std::string> models = {"test-model"}) : handler_(std::move(h)), models_(std::move(models)) {
-    srv_.Get("/v1/models", [this](const httplib::Request&, httplib::Response& res) {
-      json data = json::array();
-      for (const auto& m : models_) data.push_back({{"id", m}, {"object", "model"}});
-      res.set_content(json{{"object", "list"}, {"data", data}}.dump(), "application/json");
-    });
-    srv_.Post("/v1/chat/completions", [this](const httplib::Request& req, httplib::Response& res) {
-      json body = json::parse(req.body);
-      {
-        std::lock_guard lk(mu_);
-        requests.push_back(body);
-      }
-      res.set_content(handler_(body).dump(), "application/json");
-    });
-    port_ = srv_.bind_to_any_port("127.0.0.1");
-    thread_ = std::thread([this] { srv_.listen_after_bind(); });
-    srv_.wait_until_ready();
-  }
-  ~MockServer() {
-    srv_.stop();
-    thread_.join();
-  }
-  VlmConfig config(const std::string& model = "test-model") const {
-    VlmConfig c;
-    c.base_url = "http://127.0.0.1:" + std::to_string(port_) + "/v1";
-    c.model = model;
-    c.timeout = std::chrono::seconds(10);
-    return c;
-  }
-  std::vector<json> requests;
-
- private:
-  httplib::Server srv_;
-  Handler handler_;
-  std::vector<std::string> models_;
-  int port_ = 0;
-  std::thread thread_;
-  std::mutex mu_;
-};
-
-json reply_text(const std::string& text) {
-  return {{"choices", {{{"index", 0}, {"message", {{"role", "assistant"}, {"content", text}}}, {"finish_reason", "stop"}}}}};
-}
-
-json reply_tool(const std::string& name, const std::string& args_json) {
-  json call = {{"id", "call_1"}, {"type", "function"}, {"function", {{"name", name}, {"arguments", args_json}}}};
-  return {{"choices", {{{"index", 0}, {"message", {{"role", "assistant"}, {"content", ""}, {"tool_calls", {call}}}}, {"finish_reason", "tool_calls"}}}}};
-}
-
-// A loopback port with nothing listening: bind an ephemeral port, read it back, close the socket.
-// (httplib::Server keeps its bound socket open if it never listened, so it cannot be used for this.)
-int dead_port() {
-  WSADATA wsa;
-  WSAStartup(MAKEWORD(2, 2), &wsa);
-  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  addr.sin_port = 0;
-  bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr);
-  int len = sizeof addr;
-  getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len);
-  closesocket(s);
-  return ntohs(addr.sin_port);
-}
-
-bool has_image(const json& req) {
-  for (const auto& m : req["messages"])
-    if (m["content"].is_array())
-      for (const auto& p : m["content"])
-        if (p.value("type", "") == "image_url") return true;
-  return false;
-}
+using namespace mcc_test;
 
 json mcp_tools() {
   return json::array({{{"name", "place_columns"},

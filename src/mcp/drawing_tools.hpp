@@ -15,7 +15,9 @@ struct DrawingContext {
   drawing::DrawingSet sheets;
   drawing::GridDetectorConfig grid_cfg;
   std::map<std::string, drawing::GridResult> grids;  // by sheet id
-  std::function<void()> on_change;                    // drawings added / grids detected
+  // Sheet classification: {kind, storey, drawing_number, title, source} by sheet id.
+  std::map<std::string, nlohmann::json> sheet_info;
+  std::function<void()> on_change;                    // drawings added / grids detected / info set
   Dispatcher* dispatcher = nullptr;                   // for tools that work off the model thread
 
   template <class F>
@@ -24,7 +26,8 @@ struct DrawingContext {
   }
 };
 
-// Registers: add_drawings, list_sheets, render_sheet, crop_region, search_text, detect_grids.
+// Registers: add_drawings, list_sheets, render_sheet, crop_region, search_text, read_text,
+// set_sheet_info, detect_grids.
 void register_drawing_tools(McpServer& server, DrawingContext& ctx);
 
 }  // namespace mcc::mcp

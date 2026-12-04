@@ -1,0 +1,450 @@
+#include "agent/job_runner.hpp"
+
+#include <algorithm>
+#include <format>
+#include <map>
+#include <set>
+
+#include "agent/ingest.hpp"
+
+namespace mcc::agent {
+
+using nlohmann::json;
+
+namespace {
+
+std::string plural(const std::string& c) {
+  return c == "Beam" ? "beams" : c == "Slab" ? "slabs" : c == "Wall" ? "walls" : c == "Grid" ? "grid lines" : c == "Level" ? "levels" : "columns";
+}
+
+std::string list_names(const json& arr, const char* field) {
+  std::string s;
+  for (const auto& x : arr) s += (s.empty() ? "" : ", ") + x.value(field, std::string{});
+  return s.empty() ? "(none)" : s;
+}
+
+}  // namespace
+
+JobRunner::JobRunner(mcp::McpServer& server, JobToolContext& tools_ctx, JobStore& store, const VlmClient* client,
+                     CapabilityReport caps, RunnerConfig cfg, RunnerHooks hooks)
+    : server_(server), tools_ctx_(tools_ctx), store_(store), client_(client), caps_(std::move(caps)), cfg_(std::move(cfg)), hooks_(std::move(hooks)) {}
+
+json JobRunner::tool(const std::string& name, const json& args) { return server_.call_tool(name, args); }
+
+void JobRunner::clear_step(const std::string& step_id) {
+  json q = tool("query_elements", {{"step_id", step_id}, {"limit", 2000}});
+  json ids = json::array();
+  for (const auto& e : q.value("structuredContent", json::object()).value("elements", json::array())) ids.push_back(e["id"]);
+  if (!ids.empty()) {
+    tool("delete_elements", {{"ids", ids}});
+    log(std::format("  cleared {} element(s) left by an earlier run of {}", ids.size(), step_id));
+  }
+}
+
+void JobRunner::ask(const WorkItem& item, const std::string& question, const json& element_ids, const std::string& best_guess) {
+  for (const auto& open : store_.uncertainties(item.job_id, "open"))
+    if (open.question == question) return;  // one root cause, one question
+  Uncertainty u;
+  u.job_id = item.job_id;
+  u.item_id = item.id;
+  u.question = question;
+  u.element_ids = element_ids;
+  u.best_guess = best_guess;
+  u.evidence = item.evidence;
+  store_.add_uncertainty(u);
+  log("  question for you: " + question);
+}
+
+std::int64_t JobRunner::start(const PlanOptions& opts) {
+  log("Reading the attached sheets...");
+  json infos = ingest_sheets(server_, client_, &caps_, /*force=*/false, hooks_.log);
+  json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
+  PlanResult plan = plan_job(infos, summary, opts);
+  job_id_ = store_.create_job({{"storeys", opts.storeys}, {"self_check", opts.self_check}, {"model", caps_.model}});
+  store_.add_items(job_id_, plan.items);
+  for (const auto& q : plan.questions) {
+    Uncertainty u;
+    u.job_id = job_id_;
+    u.question = q;
+    store_.add_uncertainty(u);
+  }
+  log(std::format("Job {} planned: {} work items, {} open question(s)", job_id_, plan.items.size(), plan.questions.size()));
+  if (hooks_.checkpoint) hooks_.checkpoint();
+  return job_id_;
+}
+
+std::vector<WorkItem> JobRunner::recover(std::int64_t job_id) {
+  auto items = store_.recover_running(job_id);
+  for (const auto& w : items) log("Recovered interrupted item " + w.key + " (it will be redone from a clean slate)");
+  return items;
+}
+
+JobRunner::Outcome JobRunner::run(std::int64_t job_id, const std::atomic<bool>& pause) {
+  job_id_ = job_id;
+  {
+    std::lock_guard lk(tools_ctx_.mu);
+    tools_ctx_.job_id = job_id;
+  }
+  store_.set_job_status(job_id, "running");
+  Outcome outcome = Outcome::Finished;
+  while (true) {
+    if (pause.load()) {
+      outcome = Outcome::Paused;
+      break;
+    }
+    auto next = store_.next_pending(job_id);
+    if (!next) break;
+    WorkItem item = *next;
+    store_.set_item_status(item.id, item_status::kRunning, nullptr, /*count_attempt=*/true);
+    item.status = item_status::kRunning;
+    if (hooks_.item_changed) hooks_.item_changed(item);
+    log(std::format("[{}] {}", item.seq, item.title));
+    {
+      std::lock_guard lk(tools_ctx_.mu);
+      tools_ctx_.item_id = item.id;
+    }
+    ItemOutcome out;
+    try {
+      out = execute(item, pause);
+    } catch (const VlmError& ex) {
+      // The model endpoint is gone (offline / timeout): put the item back and stop; nothing is lost.
+      store_.set_item_status(item.id, item_status::kPending, json{{"interrupted", ex.what()}});
+      log(std::string("The model is not responding; job paused: ") + ex.what());
+      outcome = Outcome::Offline;
+      break;
+    } catch (const std::exception& ex) {
+      out = {item_status::kUncertain, {{"error", ex.what()}}};
+      ask(item, std::format("Could not complete '{}': {}", item.title, ex.what()));
+    }
+    {
+      std::lock_guard lk(tools_ctx_.mu);
+      tools_ctx_.item_id = 0;
+    }
+    if (out.status == item_status::kPending) {  // cancelled mid-item by pause
+      store_.set_item_status(item.id, item_status::kPending, out.result);
+      outcome = Outcome::Paused;
+      break;
+    }
+    store_.set_item_status(item.id, out.status, out.result);
+    item.status = out.status;
+    item.result = out.result;
+    if (hooks_.item_changed) hooks_.item_changed(item);
+    log(std::format("  -> {}{}", out.status, out.result.contains("summary") ? ": " + out.result["summary"].get<std::string>() : ""));
+    if (hooks_.checkpoint) hooks_.checkpoint();
+  }
+  if (outcome == Outcome::Finished) {
+    json rep = report(job_id);
+    store_.set_job_status(job_id, "done", rep);
+  } else {
+    store_.set_job_status(job_id, "paused");
+  }
+  {
+    std::lock_guard lk(tools_ctx_.mu);
+    tools_ctx_.job_id = job_id;
+  }
+  return outcome;
+}
+
+void JobRunner::close_open_step() {
+  json s = tool("get_model_summary", json::object()).value("structuredContent", json::object());
+  if (s.contains("open_step") && s["open_step"].is_string()) {
+    tool("commit_step", json::object());
+    log("  committed a step left open: " + s["open_step"].get<std::string>());
+  }
+}
+
+JobRunner::ItemOutcome JobRunner::execute(const WorkItem& item, const std::atomic<bool>& pause) {
+  close_open_step();  // e.g. an external MCP client left one open; it would block every tool call
+  struct Closer {
+    JobRunner* r;
+    ~Closer() {
+      try {
+        r->close_open_step();
+      } catch (...) {
+      }
+    }
+  } closer{this};
+  if (item.kind == "grids") return run_grids(item);
+  if (item.kind == "check") return run_check(item);
+  if (!client_ || !caps_.online()) {
+    ask(item, std::format("'{}' needs the model, which is offline ({}).", item.title, caps_.summary()));
+    return {item_status::kUncertain, {{"summary", "model offline"}}};
+  }
+  if (item.kind == "levels") {
+    ItemOutcome out = run_agent_item(item, level_instructions(item), pause);
+    if (out.status == item_status::kPending) return out;
+    // Whatever the model said, the item is only done if the levels exist now.
+    json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
+    std::set<std::string> have;
+    for (const auto& l : summary.value("levels", json::array())) have.insert(l.value("name", ""));
+    std::vector<std::string> storeys;
+    for (const auto& w : store_.items(item.job_id))
+      if (!w.storey.empty() && !have.contains(w.storey) && std::find(storeys.begin(), storeys.end(), w.storey) == storeys.end()) storeys.push_back(w.storey);
+    std::sort(storeys.begin(), storeys.end(), storey_less);
+    if (!storeys.empty()) {
+      std::string names;
+      for (const auto& s : storeys) names += (names.empty() ? "" : ", ") + s;
+      ask(item, std::format("The level elevation(s) for {} were not found in the drawings. Please give each elevation in mm, and the name and "
+                            "elevation of the level above the highest one.",
+                            names));
+      out.status = item_status::kUncertain;
+      out.result["missing_levels"] = storeys;
+    } else if (out.status == item_status::kSkipped) {
+      out.status = item_status::kDone;  // the levels already existed
+    }
+    return out;
+  }
+  std::string blocker;
+  std::string instr = element_instructions(item, &blocker);
+  if (!blocker.empty()) {
+    ask(item, blocker);
+    return {item_status::kUncertain, {{"summary", blocker}}};
+  }
+  return run_agent_item(item, instr, pause);
+}
+
+JobRunner::ItemOutcome JobRunner::run_grids(const WorkItem& item) {
+  json r = tool("detect_grids", {{"sheet_id", item.sheet_id}});
+  if (r.value("isError", false)) {
+    std::string err = AgentLoop::result_text(r);
+    ask(item, std::format("Grid detection failed on {}: {}. Please provide the grid (labels and spacing).", item.sheet_id, err));
+    return {item_status::kUncertain, {{"summary", err}}};
+  }
+  json g = r["structuredContent"];
+  if (g.value("refused", false)) {
+    ask(item, std::format("grid-detector found no defensible grid on {} ({}). Please provide the grid.", item.sheet_id, g.value("reason", "")));
+    return {item_status::kUncertain, {{"summary", "detector refused"}}};
+  }
+  const json& model = g.value("model_grids", json::array());
+  if (model.empty()) {
+    std::string notes;
+    for (const auto& n : g.value("notes", json::array())) notes += n.get<std::string>() + "; ";
+    ask(item, std::format("Grid lines were found on {} but their spacing is not figured: {}Please give the bay dimensions.", item.sheet_id, notes));
+    return {item_status::kUncertain, {{"summary", "positions not established"}, {"lines", g.value("v_count", 0) + g.value("h_count", 0)}}};
+  }
+  clear_step(item.key);
+  // evidence per line: the drawn line on the sheet
+  std::map<std::string, json> line_bbox;
+  for (const auto& l : g.value("lines", json::array())) {
+    double p = l["position_pt"], e0 = l["extent_pt"][0], e1 = l["extent_pt"][1];
+    line_bbox[l["label"]] = l["axis"] == "V" ? json{p - 5, std::min(e0, e1), p + 5, std::max(e0, e1)} : json{std::min(e0, e1), p - 5, std::max(e0, e1), p + 5};
+  }
+  json grids = json::array();
+  json estimated = json::array();
+  for (const auto& m : model) {
+    bool est = m.value("position_estimated", false);
+    json ev = {{"sheet_id", item.sheet_id}, {"quote", "grid " + m["label"].get<std::string>() + (est ? " (spacing scaled, not figured)" : " (figured bays)")}};
+    if (line_bbox.contains(m["label"])) ev["bbox"] = line_bbox[m["label"]];
+    grids.push_back({{"label", m["label"]}, {"start", m["start"]}, {"end", m["end"]}, {"key", "grid:" + m["label"].get<std::string>()},
+                     {"confidence", est ? 0.5 : 0.95}, {"status", est ? "Unverified" : "Verified"}, {"evidence", json::array({ev})}});
+    if (est) estimated.push_back(m["label"]);
+  }
+  json res = tool("create_grids", {{"step_id", item.key}, {"grids", grids}});
+  json sc = res.value("structuredContent", json::object());
+  if (res.value("isError", false) || sc.value("ok_count", 0) == 0) {
+    std::string why = res.value("isError", false) ? AgentLoop::result_text(res) : sc.value("results", json::array()).dump().substr(0, 300);
+    ask(item, std::format("The grid from {} could not be created: {}", item.sheet_id, why));
+    return {item_status::kUncertain, {{"summary", "create_grids failed: " + why}}};
+  }
+  if (!estimated.empty()) {
+    json ids = json::array();
+    for (const auto& x : sc.value("results", json::array()))
+      if (x.value("ok", false)) ids.push_back(x["element_id"]);
+    ask(item, std::format("Grid lines {} on {} depend on a bay that is not figured on the sheet (spacing was scaled). Please confirm the spacing.",
+                          estimated.dump(), item.sheet_id),
+        ids);
+  }
+  return {item_status::kDone,
+          {{"summary", std::format("{} grid lines created ({} V x {} H)", sc.value("ok_count", 0), g.value("v_count", 0), g.value("h_count", 0))},
+           {"created", sc.value("ok_count", 0)},
+           {"errors", sc.value("error_count", 0)}}};
+}
+
+std::string JobRunner::level_instructions(const WorkItem& item) {
+  json sheets = tool("list_sheets", json::object()).value("structuredContent", json::object()).value("sheets", json::array());
+  std::vector<std::string> storeys;
+  for (const auto& w : store_.items(item.job_id))
+    if (!w.storey.empty() && std::find(storeys.begin(), storeys.end(), w.storey) == storeys.end()) storeys.push_back(w.storey);
+  std::sort(storeys.begin(), storeys.end(), storey_less);
+  std::string sheet_list;
+  for (const auto& s : sheets) {
+    const json info = s.value("info", json::object());
+    sheet_list += std::format("- {} ({}{})\n", s.value("sheet_id", ""), info.is_object() ? info.value("kind", "?") : "?",
+                              info.is_object() && info.contains("title") && info["title"].is_string() ? ", " + info["title"].get<std::string>() : "");
+  }
+  std::string names;
+  for (const auto& s : storeys) names += (names.empty() ? "" : ", ") + s;
+  return std::format(
+      "Work item '{}': {}.\n\n"
+      "Create the levels (storeys) the build needs, named exactly: {} — plus the level directly above the highest one "
+      "(the next L<n>, or RF if the drawings show a roof level). Columns and walls run from their level up to the next.\n"
+      "Find each level's elevation in millimetres from figured text: section and elevation sheets, level markers "
+      "(e.g. 'FFL', 'SSL', 'TOS', '+12.600', 'LEVEL 2'), or a level schedule. Use search_text and read_text.\n"
+      "Call create_levels with step_id \"{}\" and evidence for each level. If an elevation is not figured anywhere, give your "
+      "best estimate with confidence 0.3 and call record_uncertainty asking for it.\n"
+      "Sheets:\n{}\nWhen done, reply with a one-line summary.",
+      item.key, item.title, names, item.key, sheet_list);
+}
+
+std::string JobRunner::element_instructions(const WorkItem& item, std::string* blocker) {
+  json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
+  std::vector<std::pair<double, std::string>> levels;
+  for (const auto& l : summary.value("levels", json::array())) levels.push_back({l.value("elevation", 0.0), l.value("name", "")});
+  std::sort(levels.begin(), levels.end());
+  auto here = std::find_if(levels.begin(), levels.end(), [&](auto& l) { return l.second == item.storey; });
+  if (here == levels.end()) {
+    *blocker = std::format("Level '{}' does not exist, so nothing on {} can be built yet. Please give its elevation (mm).", item.storey, item.storey);
+    return {};
+  }
+  std::string above = (here + 1) != levels.end() ? (here + 1)->second : "";
+  const bool vertical = item.category == "Column" || item.category == "Wall";
+  if (vertical && above.empty()) {
+    *blocker = std::format("There is no level above {} for its columns and walls to reach. Please give the next level's name and elevation (mm).", item.storey);
+    return {};
+  }
+  json types = json::array();
+  for (const auto& t : summary.value("types", json::array()))
+    if (t.value("category", "") == item.category) types.push_back(t.value("name", ""));
+  json grid_q = tool("query_elements", {{"category", "Grid"}, {"limit", 400}}).value("structuredContent", json::object());
+  std::string grid_labels;
+  for (const auto& g : grid_q.value("elements", json::array())) grid_labels += (grid_labels.empty() ? "" : " ") + g["data"].value("label", "");
+
+  const std::string tool_name = item.category == "Column" ? "place_columns" : item.category == "Beam" ? "create_beams" : item.category == "Slab" ? "create_slabs" : "create_walls";
+  const std::string prefix = item.category == "Column" ? "col" : item.category == "Beam" ? "beam" : item.category == "Slab" ? "slab" : "wall";
+  std::string where = vertical ? std::format("base level {} and top level {}", item.storey, above)
+                               : std::format("level {} (top of {} at the level unless the drawing gives an offset)", item.storey, item.category == "Beam" ? "beam" : "slab");
+  return std::format(
+      "Work item '{}': {}.\n\n"
+      "Build every {} shown on plan sheet {} for storey {}, with {}.\n"
+      "Grid lines in the model: {}.\n"
+      "{} types already defined: {}.\n\n"
+      "Steps:\n"
+      "1. Find the {} on {}: search_text for their marks (e.g. type marks like C1, B2, W1, or 'COLUMN', 'BEAM'), read_text the legend "
+      "or schedule, and crop_region at 200 DPI to read sizes and positions. Sizes must come from figured text.\n"
+      "2. define_type once for each new type (name verbatim from the drawing, e.g. 'C1 800x800').\n"
+      "3. Call {} with step_id \"{}\" on every call. Give each element a key like \"{}-{}-<grid or mark>\" and evidence "
+      "(sheet_id \"{}\", the quoted text, bbox). Use grid intersections (at_grid / {{\"grid\": [\"A\",\"1\"]}}) where the element sits on the grid.\n"
+      "4. Confidence below {:.2f} means Unverified; for anything you cannot establish call record_uncertainty with your best guess.\n"
+      "5. When done, reply with a one-line summary: how many you built and what was unclear. If the sheet shows no {}, say so.",
+      item.key, item.title, plural(item.category), item.sheet_id, item.storey, where, grid_labels.empty() ? "(none)" : grid_labels,
+      item.category, types.empty() ? "(none)" : types.dump(), plural(item.category), item.sheet_id, tool_name, item.key, prefix,
+      item.storey, item.sheet_id, cfg_.confidence_threshold, plural(item.category));
+}
+
+JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std::string& instructions, const std::atomic<bool>& pause) {
+  clear_step(item.key);  // clean slate: a rerun or recovery never duplicates
+  AgentLoop loop(server_, *client_, caps_.mode);
+  PromptContext pc;
+  pc.purpose = Purpose::Build;
+  pc.mode = caps_.mode;
+  pc.project_name = cfg_.project_name;
+  pc.lessons = cfg_.lessons;
+  pc.confidence_threshold = cfg_.confidence_threshold;
+  json tools = loop.tools_for(Purpose::Build);
+  pc.mcp_tools = tools;
+  std::vector<ChatMessage> history{ChatMessage::system(system_prompt(pc)), ChatMessage::user(instructions)};
+  LoopEvents ev;
+  ev.on_tool = [&](const ToolCall& c, const json& res) {
+    log(std::format("    {}{}", c.name, res.value("isError", false) ? " (error)" : ""));
+    if (hooks_.on_tool) hooks_.on_tool(c, res);
+  };
+  LoopResult lr = loop.run(history, tools, cfg_.max_steps_per_item, &pause, ev);
+
+  json q = tool("query_elements", {{"step_id", item.key}, {"limit", 2000}}).value("structuredContent", json::object());
+  json unverified = json::array();
+  int built = 0;
+  for (const auto& e : q.value("elements", json::array())) {
+    ++built;
+    if (e["provenance"].value("status", "") == "Unverified") unverified.push_back(e["id"]);
+  }
+  json result = {{"summary", lr.text.substr(0, 400)}, {"loop", to_string(lr.status)}, {"steps", lr.steps}, {"built", built}, {"unverified", unverified.size()}};
+
+  if (lr.status == LoopResult::Status::Cancelled) return {item_status::kPending, result};
+  if (lr.status != LoopResult::Status::Answered) {
+    ask(item, std::format("The agent could not finish '{}' ({}). {} element(s) were built before it stopped.", item.title, lr.text, built), unverified);
+    return {item_status::kUncertain, result};
+  }
+  if (!unverified.empty())
+    ask(item, std::format("{} {} for '{}' are Unverified: please confirm their sizes/positions.", unverified.size(), plural(item.category), item.title),
+        unverified, lr.text.substr(0, 300));
+  if (built == 0) return {item_status::kSkipped, result};
+  return {item_status::kDone, result};
+}
+
+JobRunner::ItemOutcome JobRunner::run_check(const WorkItem& item) {
+  if (!client_ || !caps_.online() || !caps_.vision_ok) return {item_status::kSkipped, {{"summary", "the model cannot compare images"}}};
+  json q = tool("query_elements", {{"category", item.category}, {"level", item.storey}, {"limit", 1}}).value("structuredContent", json::object());
+  if (q.value("count", 0) == 0) return {item_status::kSkipped, {{"summary", "nothing built to check"}}};
+  json snap = tool("snapshot_view", {{"level", item.storey}, {"plan", true}, {"width", 1024}, {"height", 1024}});
+  if (snap.value("isError", false)) return {item_status::kSkipped, {{"summary", AgentLoop::result_text(snap)}}};
+  json sheet = tool("render_sheet", {{"sheet_id", item.sheet_id}, {"dpi", 40}});
+  std::vector<std::string> images = AgentLoop::result_images(sheet);
+  for (auto& i : AgentLoop::result_images(snap)) images.push_back(std::move(i));
+  if (images.size() < 2) return {item_status::kSkipped, {{"summary", "could not render both views"}}};
+
+  std::string prompt = std::format(
+      "Image 1 is structural plan sheet {} (storey {}). Image 2 is a top view of the 3D model built so far for storey {} "
+      "(grid lines in red). Compare only the {}. List {} that appear on the drawing but are missing from the model, and model "
+      "elements that are not on the drawing. Reply with one JSON object: {{\"ok\": true|false, \"missing\": [\"description with grid "
+      "location\"], \"extra\": [\"...\"]}}",
+      item.sheet_id, item.storey, item.storey, plural(item.category), plural(item.category));
+  auto res = client_->chat({ChatMessage::user(prompt, images)}, {.json_mode = true, .max_tokens = 600});
+  json j = json::parse(res.content.substr(res.content.find('{') == std::string::npos ? 0 : res.content.find('{')), nullptr, false);
+  if (!j.is_object()) return {item_status::kSkipped, {{"summary", "the comparison reply was not JSON"}}};
+  int asked = 0;
+  for (const char* field : {"missing", "extra"})
+    for (const auto& d : j.value(field, json::array())) {
+      if (asked >= 6 || !d.is_string()) break;
+      ask(item, std::format("Self-check of {} {}: {} — {}", item.storey, plural(item.category), std::string(field) == "missing" ? "possibly missing in the model" : "possibly not on the drawing",
+                            d.get<std::string>()));
+      ++asked;
+    }
+  return {item_status::kDone, {{"summary", asked ? std::format("{} discrepancy(ies) noted", asked) : "model matches the drawing"}, {"ok", j.value("ok", asked == 0)}}};
+}
+
+json JobRunner::report(std::int64_t job_id) {
+  json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
+  json items = json::array();
+  for (const auto& w : store_.items(job_id)) items.push_back({{"key", w.key}, {"title", w.title}, {"status", w.status}, {"summary", w.result.value("summary", "")}});
+  json open = json::array();
+  for (const auto& u : store_.uncertainties(job_id, "open")) open.push_back({{"id", u.id}, {"question", u.question}});
+  json per_category = json::object();
+  const json counts = summary.value("counts", json::object());  // keep alive: items() refers into it
+  for (const auto& [cat, by_level] : counts.items()) {
+    int n = 0;
+    for (const auto& [lv, c] : by_level.items()) n += c.get<int>();
+    per_category[cat] = n;
+  }
+  return {{"job_id", job_id},
+          {"item_counts", store_.status_counts(job_id)},
+          {"elements", per_category},
+          {"unverified", summary.value("unverified", 0)},
+          {"open_questions", open},
+          {"items", items}};
+}
+
+std::string JobRunner::report_text(const json& r) {
+  std::string s = std::format("Build job {} finished.\n", r.value("job_id", 0));
+  s += "Work items:";
+  const json item_counts = r.value("item_counts", json::object()), elements = r.value("elements", json::object());
+  for (const auto& [k, v] : item_counts.items()) s += std::format(" {} {}", v.get<int>(), k);
+  s += "\nModel:";
+  for (const auto& [k, v] : elements.items()) s += std::format(" {} {}", v.get<int>(), k);
+  s += std::format(" ({} Unverified)\n", r.value("unverified", 0));
+  const auto& open = r.value("open_questions", json::array());
+  if (open.empty()) s += "No open questions.";
+  else {
+    s += std::format("{} open question(s):\n", open.size());
+    int n = 0;
+    for (const auto& q : open) {
+      if (++n > 12) {
+        s += std::format("  ... and {} more (see Uncertainties)\n", open.size() - 12);
+        break;
+      }
+      s += std::format("  #{} {}\n", q.value("id", 0), q.value("question", ""));
+    }
+  }
+  return s;
+}
+
+}  // namespace mcc::agent

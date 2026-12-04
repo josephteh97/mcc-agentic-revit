@@ -10,6 +10,8 @@
 #include <thread>
 #include <vector>
 
+#include "agent/job_store.hpp"
+#include "agent/job_tools.hpp"
 #include "agent/probe.hpp"
 #include "agent/vlm_client.hpp"
 #include "core/config.hpp"
@@ -46,6 +48,9 @@ class StudioApp {
     std::wstring pipe_name = mcp::kDefaultPipeName;  // MCP named pipe
     bool probe_agent = true;                       // run the VLM capability probe on start
     std::optional<std::string> model_override;     // VLM model id instead of config/studio.json
+    bool build = false;                            // start a build job once the model check is done
+    std::optional<std::string> ask;                // send this chat question once the model check is done
+    std::optional<std::filesystem::path> save_as;  // project path for the session (created if missing)
   };
 
   int run(const Options& opts);
@@ -65,7 +70,17 @@ class StudioApp {
   void add_drawings(const std::vector<std::filesystem::path>& files);
   void detect_grids_async(const std::string& sheet_id);
   void probe_agent_async();
+
+  // agent work (agent_panels.cpp)
+  void open_job_store();
+  void start_build(bool resume);
+  void send_chat(const std::string& text);
+  void post_chat(const std::string& role, const std::string& text);  // UI thread
+  void post_chat_async(const std::string& role, const std::string& text);  // worker threads
+  void refresh_agent_cache(bool force = false);
   void draw_chat();
+  void draw_progress();
+  void draw_uncertainties();
 
   // panels
   void draw_menu();
@@ -111,6 +126,27 @@ class StudioApp {
   std::thread probe_thread_;
   std::atomic<bool> probing_{false};
   std::optional<agent::CapabilityReport> capabilities_;  // written on the UI thread only
+
+  // agent jobs and chat
+  agent::JobToolContext job_ctx_;
+  std::unique_ptr<agent::JobStore> jobs_;  // opens with the project file
+  std::thread agent_thread_;
+  std::atomic<bool> agent_busy_{false};
+  std::atomic<bool> pause_{false};
+  std::int64_t current_job_ = 0;
+  struct ChatLine {
+    std::string role;  // you | agent | tool | system
+    std::string text;
+  };
+  std::vector<ChatLine> chat_;
+  bool chat_scroll_ = false;
+  char chat_input_[4096] = "";
+  std::vector<agent::ChatMessage> qa_history_;  // touched only by the agent worker (agent_busy_ guards it)
+  std::vector<agent::WorkItem> items_cache_;
+  std::vector<agent::Uncertainty> open_cache_;
+  double cache_time_ = -1;
+  bool build_on_start_ = false;
+  std::optional<std::string> ask_on_start_;
 };
 
 }  // namespace mcc::ui

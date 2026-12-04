@@ -1,0 +1,113 @@
+#include "agent/agent_loop.hpp"
+
+#include <set>
+
+#include "mcp/base64.hpp"
+
+namespace mcc::agent {
+
+using nlohmann::json;
+
+const char* to_string(LoopResult::Status s) {
+  switch (s) {
+    case LoopResult::Status::Answered: return "answered";
+    case LoopResult::Status::Failed: return "failed";
+    case LoopResult::Status::StepLimit: return "step-limit";
+    case LoopResult::Status::Cancelled: return "cancelled";
+  }
+  return "?";
+}
+
+std::string AgentLoop::result_text(const json& result, std::size_t limit) {
+  std::string text;
+  if (result.value("isError", false)) text = "ERROR: ";
+  int images = 0;
+  for (const auto& c : result.value("content", json::array())) {
+    if (c.value("type", "") == "text") text += c.value("text", "");
+    else if (c.value("type", "") == "image") ++images;
+  }
+  if (text.size() > limit) text = text.substr(0, limit) + " ...(truncated)";
+  if (images) text += " [" + std::to_string(images) + " image(s) attached below]";
+  return text;
+}
+
+std::vector<std::string> AgentLoop::result_images(const json& result) {
+  std::vector<std::string> out;
+  for (const auto& c : result.value("content", json::array()))
+    if (c.value("type", "") == "image" && c.value("mimeType", "") == "image/png") out.push_back(mcp::base64_decode(c.value("data", "")));
+  return out;
+}
+
+json AgentLoop::tools_for(Purpose purpose) const {
+  json all = server_.tool_list();
+  if (purpose == Purpose::Build) {
+    // The runner owns steps (each work item is one step, via step_id on the batch tools); an agent
+    // that opens a step and forgets to commit it blocks every later tool call. File-level tools are
+    // the user's, not the agent's.
+    static const std::set<std::string> withheld = {"begin_step", "commit_step", "rollback_step", "export_ifc", "add_drawings"};
+    json out = json::array();
+    for (const auto& t : all)
+      if (!withheld.contains(t.value("name", ""))) out.push_back(t);
+    return out;
+  }
+  static const std::set<std::string> read_only = {"list_sheets", "render_sheet", "crop_region", "search_text", "read_text",
+                                                  "detect_grids", "query_elements", "get_model_summary", "snapshot_view"};
+  json out = json::array();
+  for (const auto& t : all)
+    if (read_only.contains(t.value("name", ""))) out.push_back(t);
+  return out;
+}
+
+LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, int max_steps, const std::atomic<bool>* cancel,
+                          const LoopEvents& events) {
+  LoopResult r;
+  std::set<std::string> offered;
+  for (const auto& t : tools) offered.insert(t.value("name", ""));
+
+  for (r.steps = 0; r.steps < max_steps; ++r.steps) {
+    if (cancel && cancel->load()) {
+      r.status = LoopResult::Status::Cancelled;
+      r.text = "cancelled";
+      return r;
+    }
+    AgentAction a = caller_.next(history, tools);  // VlmError propagates
+    if (a.kind == AgentAction::Kind::Final) {
+      caller_.record_results(history, a, {});
+      r.status = LoopResult::Status::Answered;
+      r.text = a.text;
+      return r;
+    }
+    if (a.kind == AgentAction::Kind::Failed) {
+      r.status = LoopResult::Status::Failed;
+      r.text = "the model gave invalid tool calls twice: " + a.error;
+      return r;
+    }
+    if (!a.text.empty() && events.on_note) events.on_note(a.text);
+
+    std::vector<std::string> results;
+    std::vector<std::string> images;
+    for (const auto& call : a.calls) {
+      json res;
+      if (!offered.contains(call.name)) {
+        res = {{"content", json::array({{{"type", "text"}, {"text", "tool '" + call.name + "' is not available for this task"}}})},
+               {"isError", true}};
+      } else {
+        res = server_.call_tool(call.name, call.arguments);
+      }
+      r.tools_used.push_back(call.name);
+      if (events.on_tool) events.on_tool(call, res);
+      results.push_back(result_text(res));
+      for (auto& img : result_images(res)) images.push_back(std::move(img));
+    }
+    caller_.record_results(history, a, results);
+    if (!images.empty()) {
+      if (images.size() > 3) images.erase(images.begin(), images.end() - 3);  // keep the request small
+      history.push_back(ChatMessage::user("Images returned by the tools above:", std::move(images)));
+    }
+  }
+  r.status = LoopResult::Status::StepLimit;
+  r.text = "stopped after " + std::to_string(max_steps) + " tool rounds without a final answer";
+  return r;
+}
+
+}  // namespace mcc::agent

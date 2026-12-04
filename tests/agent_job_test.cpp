@@ -1,0 +1,396 @@
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <filesystem>
+
+#include "agent/agent_loop.hpp"
+#include "agent/ingest.hpp"
+#include "agent/job_runner.hpp"
+#include "agent/job_store.hpp"
+#include "agent/job_tools.hpp"
+#include "agent/planner.hpp"
+#include "core/config.hpp"
+#include "core/utf8.hpp"
+#include "mcp/drawing_tools.hpp"
+#include "mcp/model_tools.hpp"
+#include "mock_vlm.hpp"
+
+using namespace mcc;
+using namespace mcc::agent;
+using namespace mcc_test;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path temp_db(const char* name) {
+  fs::path p = fs::temp_directory_path() / name;
+  for (auto ext : {"", "-wal", "-shm"}) fs::remove(p.string() + ext);
+  return p;
+}
+
+CapabilityReport online_caps(bool vision = false) {
+  CapabilityReport c;
+  c.model = "test-model";
+  c.reachable = c.model_present = c.text_ok = c.tools_ok = true;
+  c.vision_ok = vision;
+  c.mode = ToolMode::ToolCalling;
+  return c;
+}
+
+// A model, MCP server (model + drawing + job tools) and job store wired like the app.
+struct Rig {
+  model::Document doc;
+  mcp::McpServer server{"mcc-bim-studio", "test"};
+  mcp::DrawingContext drawings;
+  JobToolContext jobs_ctx;
+  std::unique_ptr<JobStore> store;
+  std::vector<std::string> logs;
+
+  explicit Rig(const char* db_name) {
+    mcp::ModelToolHooks hooks;
+    hooks.confidence_threshold = 0.7;
+    mcp::register_model_tools(server, doc, hooks);
+    mcp::register_drawing_tools(server, drawings);
+    register_job_tools(server, jobs_ctx);
+    store = std::make_unique<JobStore>(temp_db(db_name));
+    jobs_ctx.store = store.get();
+    doc.begin_step("setup");
+    doc.upsert("L1", model::Level{"L1", 0});
+    doc.upsert("L2", model::Level{"L2", 4500});
+    doc.upsert("L3", model::Level{"L3", 9000});
+    doc.upsert("gA", model::Grid{"A", {0, -1000}, {0, 9400}});
+    doc.upsert("gB", model::Grid{"B", {8400, -1000}, {8400, 9400}});
+    doc.upsert("g1", model::Grid{"1", {-1000, 0}, {9400, 0}});
+    doc.upsert("g2", model::Grid{"2", {-1000, 8400}, {9400, 8400}});
+    doc.define_type({"C1 800x800", model::Category::Column, {model::ProfileKind::Rectangle, 800, 800}});
+    doc.define_type({"W1 300", model::Category::Wall, {model::ProfileKind::Thickness, 0, 0, 0, 300}});
+    doc.commit_step();
+  }
+
+  JobRunner runner(const VlmClient* client, CapabilityReport caps) {
+    RunnerHooks h;
+    h.log = [this](const std::string& m) { logs.push_back(m); };
+    return JobRunner(server, jobs_ctx, *store, client, std::move(caps), RunnerConfig{.max_steps_per_item = 6}, h);
+  }
+
+  std::int64_t job_with(std::vector<std::string> categories, const std::string& storey = "L2") {
+    auto id = store->create_job(json::object());
+    std::vector<WorkItem> items;
+    for (const auto& c : categories) {
+      WorkItem w;
+      w.kind = "elements";
+      w.storey = storey;
+      w.category = c;
+      w.sheet_id = "S1";
+      w.key = storey + ":" + c + ":S1";
+      w.title = "Build " + storey + " " + c + " from S1";
+      items.push_back(w);
+    }
+    store->add_items(id, items);
+    return id;
+  }
+
+  int count(model::Category c) { return int(doc.elements(c).size()); }
+};
+
+std::string columns_call(const std::string& key) {
+  json args = {{"step_id", key},
+               {"columns",
+                {{{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"at_grid", {"A", "1"}}, {"key", "col-L2-A1"}, {"confidence", 0.9},
+                  {"evidence", {{{"sheet_id", "S1"}, {"quote", "C1 800x800"}}}}},
+                 {{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"at_grid", {"B", "1"}}, {"key", "col-L2-B1"}, {"confidence", 0.5},
+                  {"status", "Verified"}}}}};
+  return args.dump();
+}
+
+// Scripted model: decides by the work item named in the task and whether it just got tool results.
+json scripted(const json& req) {
+  const std::string task = first_user_text(req);
+  const bool after_tools = last_role(req) == "tool";
+  if (task.find("L2:Column:S1") != std::string::npos)
+    return after_tools ? reply_text("Placed 2 columns; B1 size unclear.") : reply_tool("place_columns", columns_call("L2:Column:S1"));
+  if (task.find("L2:Beam:S1") != std::string::npos) return reply_tool("fly_drone", "{}");  // invalid every time
+  if (task.find("L2:Slab:S1") != std::string::npos) return reply_text("This sheet shows no slabs.");
+  if (task.find("L2:Wall:S1") != std::string::npos) {
+    json args = {{"step_id", "L2:Wall:S1"},
+                 {"walls", {{{"type", "W1 300"}, {"base_level", "L2"}, {"top_level", "L3"}, {"start", {0, 4000}}, {"end", {4000, 4000}}, {"key", "wall-L2-1"}}}}};
+    return after_tools ? reply_text("Built 1 wall.") : reply_tool("create_walls", args.dump());
+  }
+  return reply_text("nothing to do");
+}
+
+}  // namespace
+
+TEST(Planner, OrderKeysAndQuestions) {
+  json infos = {{"S1", {{"kind", "plan"}, {"storey", "L2"}}},
+                {"S2", {{"kind", "plan"}, {"storey", "L1"}}},
+                {"S3", {{"kind", "section"}, {"storey", nullptr}}},
+                {"S4", {{"kind", "plan"}, {"storey", nullptr}}}};
+  PlanResult p = plan_job(infos, json::object(), {});
+  ASSERT_GE(p.items.size(), 2u + 2 * 8);
+  EXPECT_EQ(p.items[0].key, "levels");
+  EXPECT_EQ(p.items[0].evidence[0]["sheet_id"], "S3");
+  EXPECT_EQ(p.items[1].key, "grids:S2");  // lowest storey's plan
+  EXPECT_EQ(p.items[2].key, "L1:Column:S2");
+  EXPECT_EQ(p.items[3].key, "check:L1:Column");
+  EXPECT_EQ(p.items[4].key, "L1:Wall:S2");
+  EXPECT_EQ(p.items.back().key, "check:L2:Slab");
+  ASSERT_EQ(p.questions.size(), 1u);
+  EXPECT_NE(p.questions[0].find("S4"), std::string::npos);
+
+  // existing levels and grids: neither item is planned again
+  json summary = {{"levels", {{{"name", "L1"}}, {{"name", "L2"}}}}, {"counts", {{"Grid", {{"", 4}}}}}};
+  PlanResult q = plan_job(infos, summary, {.storeys = {"L2"}, .self_check = false});
+  ASSERT_EQ(q.items.size(), 4u);
+  EXPECT_EQ(q.items[0].key, "L2:Column:S1");
+  EXPECT_TRUE(storey_less("B2", "B1") && storey_less("B1", "L1") && storey_less("L2", "L10") && storey_less("L10", "RF"));
+}
+
+TEST(Ingest, TitleBlockHeuristic) {
+  auto i = classify_from_text({"STRUCTURAL", "LEVEL 2 FRAMING PLAN", "DRAWING NO.", "MRS-326-CJY-CS-RRC6-SHD-2003", "SCALE 1:100"}, "x");
+  EXPECT_EQ(i.kind, "plan");
+  EXPECT_EQ(i.storey, "L2");
+  EXPECT_EQ(i.drawing_number, "MRS-326-CJY-CS-RRC6-SHD-2003");
+  EXPECT_EQ(i.title, "LEVEL 2 FRAMING PLAN");
+  EXPECT_EQ(classify_from_text({"SECTION A-A", "KEY PLAN"}, "s").kind, "section");
+  EXPECT_EQ(normalise_storey("2ND STOREY PLAN"), "L2");
+  EXPECT_EQ(normalise_storey("L03"), "L3");
+  EXPECT_EQ(normalise_storey("BASEMENT PLAN"), "B1");
+  EXPECT_EQ(normalise_storey("ROOF PLAN"), "RF");
+  EXPECT_EQ(normalise_storey("GENERAL NOTES"), "");
+}
+
+TEST(AgentLoop, StepLimitAndReadOnlyTools) {
+  Rig rig("mcc_job_loop.mccbim");
+  MockServer srv([](const json&) { return reply_tool("get_model_summary", "{}"); });
+  VlmClient client(srv.config());
+  AgentLoop loop(rig.server, client, ToolMode::ToolCalling);
+  json ro = loop.tools_for(Purpose::Answer);
+  for (const auto& t : ro) EXPECT_NE(t["name"], "place_columns");
+  EXPECT_GT(ro.size(), 4u);
+  std::vector<ChatMessage> h{ChatMessage::system("s"), ChatMessage::user("loop forever")};
+  int calls = 0;
+  LoopResult r = loop.run(h, ro, 3, nullptr, {.on_tool = [&](const ToolCall&, const json&) { ++calls; }});
+  EXPECT_EQ(r.status, LoopResult::Status::StepLimit);
+  EXPECT_EQ(calls, 3);
+}
+
+TEST(JobRunner, OneBadItemDoesNotStopTheJob) {
+  Rig rig("mcc_job_run.mccbim");
+  MockServer srv(scripted);
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Column", "Beam", "Slab", "Wall"});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  EXPECT_EQ(runner.run(job, pause), JobRunner::Outcome::Finished);
+
+  auto items = rig.store->items(job);
+  ASSERT_EQ(items.size(), 4u);
+  EXPECT_EQ(items[0].status, "done");
+  EXPECT_EQ(items[1].status, "uncertain");  // invalid tool calls twice
+  EXPECT_EQ(items[2].status, "skipped");    // nothing on the sheet
+  EXPECT_EQ(items[3].status, "done");       // the job kept going after the failure
+  EXPECT_EQ(rig.count(model::Category::Column), 2);
+  EXPECT_EQ(rig.count(model::Category::Wall), 1);
+
+  // confidence 0.5 < 0.7: stored Unverified although the model said Verified
+  int unverified = 0;
+  for (const auto* e : rig.doc.elements(model::Category::Column)) unverified += e->provenance.status == model::Status::Unverified;
+  EXPECT_EQ(unverified, 1);
+
+  auto open = rig.store->uncertainties(job, "open");
+  ASSERT_EQ(open.size(), 2u);  // the unverified column, and the failed beam item
+  EXPECT_EQ(open[0].element_ids.size(), 1u);
+  EXPECT_NE(open[1].question.find("could not finish"), std::string::npos);
+
+  json rep = runner.report(job);
+  EXPECT_EQ(rep["item_counts"]["done"], 2);
+  std::string text = JobRunner::report_text(rep);
+  EXPECT_NE(text.find("2 open question(s)"), std::string::npos) << text;
+  EXPECT_EQ(rig.store->job(job)->status, "done");
+}
+
+TEST(JobRunner, ResumeAfterCrashDoesNotDuplicate) {
+  Rig rig("mcc_job_resume.mccbim");
+  MockServer srv(scripted);
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Column"});
+  // Simulate a crash mid-item: the item is "running" and left three partial columns behind.
+  auto item = rig.store->next_pending(job);
+  rig.store->set_item_status(item->id, "running");
+  json partial = {{"step_id", item->key},
+                  {"columns", {{{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"x", 100}, {"y", 0}, {"key", "old-1"}},
+                               {{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"x", 200}, {"y", 0}, {"key", "old-2"}},
+                               {{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"at_grid", {"A", "1"}}, {"key", "col-L2-A1"}}}}};
+  rig.server.call_tool("place_columns", partial);
+  ASSERT_EQ(rig.count(model::Category::Column), 3);
+
+  JobRunner runner = rig.runner(&client, online_caps());
+  auto recovered = runner.recover(job);
+  ASSERT_EQ(recovered.size(), 1u);
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.count(model::Category::Column), 2);  // partial work cleared, then rebuilt once
+  for (const auto* e : rig.doc.elements(model::Category::Column)) EXPECT_EQ(e->key.rfind("old-", 0), std::string::npos);
+  EXPECT_EQ(rig.store->items(job)[0].status, "done");
+  EXPECT_EQ(rig.store->items(job)[0].attempts, 1);
+}
+
+TEST(JobRunner, PauseBetweenItems) {
+  Rig rig("mcc_job_pause.mccbim");
+  MockServer srv(scripted);
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Column", "Wall"});
+  std::atomic<bool> pause{true};
+  JobRunner runner = rig.runner(&client, online_caps());
+  EXPECT_EQ(runner.run(job, pause), JobRunner::Outcome::Paused);
+  EXPECT_EQ(rig.store->status_counts(job)["pending"], 2);
+
+  RunnerHooks h;
+  h.item_changed = [&](const WorkItem& w) {
+    if (w.status == "done") pause = true;  // pause right after the first item completes
+  };
+  pause = false;
+  JobRunner r2(rig.server, rig.jobs_ctx, *rig.store, &client, online_caps(), {}, h);
+  EXPECT_EQ(r2.run(job, pause), JobRunner::Outcome::Paused);
+  EXPECT_EQ(rig.store->status_counts(job)["done"], 1);
+  EXPECT_EQ(rig.store->status_counts(job)["pending"], 1);
+  EXPECT_EQ(rig.store->job(job)->status, "paused");
+  pause = false;
+  JobRunner r3 = rig.runner(&client, online_caps());
+  EXPECT_EQ(r3.run(job, pause), JobRunner::Outcome::Finished);
+  EXPECT_EQ(rig.store->status_counts(job)["done"], 2);
+}
+
+TEST(JobRunner, OfflineModelPausesWithoutLosingTheItem) {
+  Rig rig("mcc_job_offline.mccbim");
+  VlmConfig cfg;
+  cfg.base_url = "http://127.0.0.1:" + std::to_string(dead_port()) + "/v1";
+  VlmClient client(cfg);
+  auto job = rig.job_with({"Column"});
+  JobRunner runner = rig.runner(&client, online_caps());  // probe said online; the endpoint has gone away since
+  std::atomic<bool> pause{false};
+  EXPECT_EQ(runner.run(job, pause), JobRunner::Outcome::Offline);
+  EXPECT_EQ(rig.store->items(job)[0].status, "pending");
+  EXPECT_TRUE(rig.store->uncertainties(job).empty());
+}
+
+TEST(JobRunner, MissingLevelBecomesAQuestionWithoutCallingTheModel) {
+  Rig rig("mcc_job_level.mccbim");
+  MockServer srv(scripted);
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Column"}, "L9");
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.store->items(job)[0].status, "uncertain");
+  EXPECT_TRUE(srv.requests.empty());
+  auto open = rig.store->uncertainties(job, "open");
+  ASSERT_EQ(open.size(), 1u);
+  EXPECT_NE(open[0].question.find("L9"), std::string::npos);
+}
+
+// Live run, qwen3.5:4b: the model opened a step and never committed it, which blocked later tools.
+TEST(JobRunner, StepsAreTheRunnersNotTheAgents) {
+  Rig rig("mcc_job_steps.mccbim");
+  MockServer srv(scripted);
+  VlmClient client(srv.config());
+  AgentLoop loop(rig.server, client, ToolMode::ToolCalling);
+  for (const auto& t : loop.tools_for(Purpose::Build)) {
+    EXPECT_NE(t["name"], "begin_step");
+    EXPECT_NE(t["name"], "commit_step");
+  }
+  // a stray open step (e.g. from an external MCP client) is closed before work starts
+  rig.server.call_tool("begin_step", {{"step_id", "stray"}});
+  ASSERT_TRUE(rig.doc.in_step());
+  auto job = rig.job_with({"Column"});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_FALSE(rig.doc.in_step());
+  EXPECT_EQ(rig.store->items(job)[0].status, "done");
+  EXPECT_EQ(rig.count(model::Category::Column), 2);
+}
+
+// Live run, qwen3.5:4b on a plan-only set: the levels item ended without levels and without a question.
+TEST(JobRunner, MissingLevelsAreAskedForOnce) {
+  Rig rig("mcc_job_levels.mccbim");
+  MockServer srv([](const json&) { return reply_text("Here is an overview of the grid on this sheet..."); });  // never creates levels
+  VlmClient client(srv.config());
+  auto job = rig.store->create_job(json::object());
+  WorkItem lv;
+  lv.kind = "levels";
+  lv.key = "levels";
+  lv.category = "Level";
+  lv.title = "Create levels L5";
+  std::vector<WorkItem> items{lv};
+  for (const char* c : {"Column", "Beam"}) {
+    WorkItem w;
+    w.kind = "elements";
+    w.storey = "L5";
+    w.category = c;
+    w.sheet_id = "S1";
+    w.key = std::string("L5:") + c + ":S1";
+    w.title = std::string("Build L5 ") + c;
+    items.push_back(w);
+  }
+  rig.store->add_items(job, items);
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  auto all = rig.store->items(job);
+  EXPECT_EQ(all[0].status, "uncertain");
+  EXPECT_EQ(all[1].status, "uncertain");
+  EXPECT_EQ(all[2].status, "uncertain");
+  auto open = rig.store->uncertainties(job, "open");
+  ASSERT_EQ(open.size(), 2u) << open[0].question;  // the elevation question, and one (deduplicated) blocker
+  EXPECT_NE(open[0].question.find("L5"), std::string::npos);
+  EXPECT_NE(open[0].question.find("elevation"), std::string::npos);
+}
+
+TEST(JobTools, RecordUncertaintyAndJobState) {
+  Rig rig("mcc_job_tools.mccbim");
+  auto job = rig.job_with({"Column"});
+  rig.jobs_ctx.job_id = job;
+  json r = rig.server.call_tool("record_uncertainty", {{"question", "Is C3 800x800 or 900x900?"}, {"best_guess", "800x800"}});
+  EXPECT_FALSE(r["isError"]);
+  json state = rig.server.call_tool("get_job_state", json::object())["structuredContent"];
+  EXPECT_EQ(state["job"]["id"], job);
+  EXPECT_EQ(state["open_questions"].size(), 1u);
+  EXPECT_EQ(state["open_questions"][0]["best_guess"], "800x800");
+}
+
+TEST(JobRunner, GridItemFromReferenceSheet) {
+  const fs::path root = core::from_utf8(MCC_SOURCE_DIR);
+  const fs::path pdf = root / "data" / "test-plan" / "MRS-326-CJY-CS-RRC6-SHD-2003 - RRC6-00.pdf";
+  auto cfgf = core::load_config(root);
+  Rig rig("mcc_job_grid.mccbim");
+  rig.drawings.grid_cfg = {cfgf.path("/grid_detector/python"_json_pointer, "vendor/.venv-grid/Scripts/python.exe"),
+                           cfgf.path("/grid_detector/script"_json_pointer, "scripts/grid_detect_json.py")};
+  if (!fs::exists(pdf) || !fs::exists(rig.drawings.grid_cfg.python)) GTEST_SKIP() << "reference sheet or grid venv missing";
+  // a model without the rig's sample grid
+  rig.doc.begin_step("rm");
+  for (auto* g : rig.doc.elements(model::Category::Grid)) rig.doc.remove(g->id);
+  rig.doc.commit_step();
+
+  auto sheet = rig.drawings.sheets.add_file(pdf).at(0);
+  auto job = rig.store->create_job(json::object());
+  WorkItem w;
+  w.kind = "grids";
+  w.category = "Grid";
+  w.sheet_id = sheet;
+  w.key = "grids:" + sheet;
+  w.title = "grid";
+  rig.store->add_items(job, {w});
+  JobRunner runner = rig.runner(nullptr, CapabilityReport{});  // grids need no model at all
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.store->items(job)[0].status, "done");
+  EXPECT_EQ(rig.count(model::Category::Grid), 11);
+  for (const auto* g : rig.doc.elements(model::Category::Grid)) {
+    EXPECT_EQ(g->provenance.status, model::Status::Verified);
+    EXPECT_EQ(g->provenance.evidence.at(0).sheet_id, sheet);
+  }
+  EXPECT_TRUE(rig.store->uncertainties(job, "open").empty());
+}

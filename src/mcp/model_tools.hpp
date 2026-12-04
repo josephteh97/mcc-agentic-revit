@@ -24,6 +24,8 @@ struct ModelToolHooks {
   // Default IFC output path and project name when export_ifc is called without them.
   std::function<std::filesystem::path()> default_ifc_path;
   std::function<std::string()> project_name;
+  // Elements created or updated with a confidence below this are stored as Unverified.
+  double confidence_threshold = 0.0;
 };
 
 // Registers: begin_step, commit_step, rollback_step, create_levels, create_grids, define_type,

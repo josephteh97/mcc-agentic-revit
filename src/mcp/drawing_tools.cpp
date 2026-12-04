@@ -1,6 +1,8 @@
 #include "core/utf8.hpp"
 #include "mcp/drawing_tools.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace mcc::mcp {
@@ -21,7 +23,8 @@ json sheet_json(const drawing::Sheet& s, const DrawingContext& ctx) {
           {"rotation", s.rotation},
           {"raster", s.raster},
           {"text_spans", s.spans.size()},
-          {"grids_detected", ctx.grids.contains(s.id)}};
+          {"grids_detected", ctx.grids.contains(s.id)},
+          {"info", ctx.sheet_info.contains(s.id) ? ctx.sheet_info.at(s.id) : json(nullptr)}};
 }
 
 ToolOutput image_output(const drawing::RenderResult& r, const std::string& sheet_id) {
@@ -64,6 +67,58 @@ void register_drawing_tools(McpServer& server, DrawingContext& ctx_ref) {
                      json arr = json::array();
                      for (const auto& s : ctx->sheets.sheets()) arr.push_back(sheet_json(s, *ctx));
                      return ToolOutput{{{"sheets", arr}, {"count", arr.size()}}};
+                   }});
+
+  server.add_tool({"read_text",
+                   "Read the text layer of a sheet, optionally inside a region (bbox in sheet points). Spans come in "
+                   "reading order (top to bottom, left to right). Use it for title blocks, schedules and notes.",
+                   {{"type", "object"},
+                    {"properties", {{"sheet_id", sheet_id_schema()}, {"bbox", rect_schema()}, {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 3000}}}}},
+                    {"required", {"sheet_id"}},
+                    {"additionalProperties", false}},
+                   [ctx](const json& a) {
+                     const auto& s = ctx->sheets.at(a["sheet_id"]);
+                     std::optional<drawing::Rect> box;
+                     if (a.contains("bbox")) box = a["bbox"].get<drawing::Rect>();
+                     std::vector<const drawing::TextSpan*> hits;
+                     for (const auto& sp : s.spans) {
+                       if (box) {
+                         double cx = (sp.bbox[0] + sp.bbox[2]) / 2, cy = (sp.bbox[1] + sp.bbox[3]) / 2;
+                         if (cx < (*box)[0] || cx > (*box)[2] || cy < (*box)[1] || cy > (*box)[3]) continue;
+                       }
+                       hits.push_back(&sp);
+                     }
+                     std::sort(hits.begin(), hits.end(), [](auto* x, auto* y) {
+                       if (std::abs(x->bbox[1] - y->bbox[1]) > 3) return x->bbox[1] < y->bbox[1];
+                       return x->bbox[0] < y->bbox[0];
+                     });
+                     std::size_t limit = a.value("limit", 400);
+                     json arr = json::array();
+                     for (std::size_t i = 0; i < hits.size() && i < limit; ++i) arr.push_back({{"text", hits[i]->text}, {"bbox", hits[i]->bbox}});
+                     return ToolOutput{{{"sheet_id", s.id}, {"count", hits.size()}, {"returned", arr.size()}, {"raster", s.raster}, {"spans", arr}}};
+                   }});
+
+  server.add_tool({"set_sheet_info",
+                   "Record what a sheet is: kind (plan, section, elevation, schedule, detail, general, other), the storey/level "
+                   "it shows, its drawing number and title. The planner uses this to decide what to build from which sheet.",
+                   {{"type", "object"},
+                    {"properties",
+                     {{"sheet_id", sheet_id_schema()},
+                      {"kind", {{"type", "string"}, {"enum", {"plan", "section", "elevation", "schedule", "detail", "general", "other"}}}},
+                      {"storey", {{"type", {"string", "null"}}}},
+                      {"drawing_number", {{"type", {"string", "null"}}}},
+                      {"title", {{"type", {"string", "null"}}}},
+                      {"source", {{"type", "string"}}}}},
+                    {"required", {"sheet_id", "kind"}},
+                    {"additionalProperties", false}},
+                   [ctx](const json& a) {
+                     const auto& s = ctx->sheets.at(a["sheet_id"]);
+                     json info = a;
+                     info.erase("sheet_id");
+                     if (!info.contains("source")) info["source"] = "agent";
+                     ctx->sheet_info[s.id] = info;
+                     if (ctx->on_change) ctx->on_change();
+                     return ToolOutput{{{"sheet_id", s.id}, {"info", info}}};
                    }});
 
   server.add_tool({"render_sheet", "Render a whole sheet to PNG (default 50 DPI overview; large sheets are capped in size).",

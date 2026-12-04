@@ -1,0 +1,55 @@
+#pragma once
+// The agent's tool-calling loop over the in-process MCP server: ask the VLM for its next action,
+// run the tool calls, feed the results (text and images) back, repeat until a final answer, a
+// failure, the step limit, or cancellation.
+#include <atomic>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "agent/prompts.hpp"
+#include "agent/tool_caller.hpp"
+#include "mcp/server.hpp"
+
+namespace mcc::agent {
+
+struct LoopEvents {
+  std::function<void(const ToolCall&, const nlohmann::json& result)> on_tool;  // after each call
+  std::function<void(const std::string&)> on_note;                              // model text between calls
+};
+
+struct LoopResult {
+  enum class Status { Answered, Failed, StepLimit, Cancelled };
+  Status status = Status::Failed;
+  std::string text;  // final answer, or why it stopped
+  int steps = 0;
+  std::vector<std::string> tools_used;
+};
+const char* to_string(LoopResult::Status s);
+
+class AgentLoop {
+ public:
+  AgentLoop(mcp::McpServer& server, const VlmClient& client, ToolMode mode) : server_(server), caller_(client, mode) {}
+
+  // `history` starts with the system prompt and the user's request; it grows with the conversation.
+  // Throws VlmError when the model endpoint fails (offline / timeout), so callers can pause.
+  LoopResult run(std::vector<ChatMessage>& history, const nlohmann::json& tools, int max_steps,
+                 const std::atomic<bool>* cancel = nullptr, const LoopEvents& events = {});
+
+  // The MCP tools offered for a purpose: everything for Build, read-only tools for Answer.
+  nlohmann::json tools_for(Purpose purpose) const;
+
+  ToolMode mode() const { return caller_.mode(); }
+
+  // Tool result -> text for the model (truncated) and the PNG images it carried.
+  static std::string result_text(const nlohmann::json& result, std::size_t limit = 8000);
+  static std::vector<std::string> result_images(const nlohmann::json& result);
+
+ private:
+  mcp::McpServer& server_;
+  ToolCaller caller_;
+};
+
+}  // namespace mcc::agent

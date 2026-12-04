@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <format>
 #include <stdexcept>
 
@@ -190,14 +191,36 @@ json to_json(const GridResult& r) {
                      {"end", {m.end[0], m.end[1]}}, {"position_estimated", m.position_estimated}});
   int v = 0, h = 0;
   for (const auto& l : r.lines) (l.axis == 'V' ? v : h)++;
+
+  // Plain bay table per axis: consecutive stations (lines at one position share a station) and the
+  // figured distance between them. Small models read this far more reliably than per-station pixels.
+  auto bay_table = [&](char axis, const json& bays) {
+    std::vector<std::pair<double, std::string>> stations;  // position, label(s)
+    for (const auto& l : r.lines) {
+      if (l.axis != axis) continue;
+      auto it = std::find_if(stations.begin(), stations.end(), [&](auto& s) { return std::abs(s.first - l.pos_pt) < 0.01; });
+      if (it == stations.end()) stations.push_back({l.pos_pt, l.label});
+      else it->second += "/" + l.label;
+    }
+    std::sort(stations.begin(), stations.end());
+    json out = json::array();
+    for (std::size_t i = 0; i + 1 < stations.size(); ++i) {
+      const json b = i < bays.size() ? bays[i] : json(nullptr);
+      const bool has_mm = b.is_object() && b.contains("mm") && b["mm"].is_number();
+      out.push_back({{"from", stations[i].second},
+                     {"to", stations[i + 1].second},
+                     {"mm", has_mm ? b["mm"] : json(nullptr)},
+                     {"figured", has_mm && !b.value("estimated", false)}});
+    }
+    return out;
+  };
   return {{"refused", r.refused},
           {"reason", r.reason},
           {"v_count", v},
           {"h_count", h},
+          {"v_bays", bay_table('V', r.v_bays)},
+          {"h_bays", bay_table('H', r.h_bays)},
           {"lines", lines},
-          {"v_bays", r.v_bays},
-          {"h_bays", r.h_bays},
-          {"px_per_mm", r.px_per_mm ? json(*r.px_per_mm) : json(nullptr)},
           {"scale_ratio", r.scale_ratio ? json(*r.scale_ratio) : json(nullptr)},
           {"model_grids", model},
           {"notes", r.notes}};

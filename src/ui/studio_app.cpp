@@ -121,8 +121,13 @@ bool StudioApp::init_window(bool visible) {
 }
 
 void StudioApp::shutdown() {
+  pause_ = true;  // the agent stops after its current model call
   if (pipe_) pipe_->stop();
   dispatcher_.stop();
+  if (agent_thread_.joinable()) {
+    spdlog::info("waiting for the agent to finish its current step...");
+    agent_thread_.join();
+  }
   if (detect_thread_.joinable()) {
     spdlog::info("waiting for grid detection to finish...");
     detect_thread_.join();
@@ -180,6 +185,15 @@ int StudioApp::run(const Options& opts) {
     start_mcp(opts.pipe_name);
     if (opts.probe_agent) probe_agent_async();
     add_drawings(opts.drawings);
+    if (opts.save_as) {
+      try {
+        save_project(*opts.save_as);
+      } catch (const std::exception& ex) {
+        log(std::string("could not save: ") + ex.what());
+      }
+    }
+    build_on_start_ = opts.build;
+    ask_on_start_ = opts.ask;
     if (opts.detect_grids && !drawings_.sheets.sheets().empty()) detect_grids_async(drawings_.sheets.sheets().front().id);
     while (!glfwWindowShouldClose(window_)) frame();
   }
@@ -197,6 +211,7 @@ void StudioApp::sync_scene() {
   if (doc_.revision() == uploaded_revision_) return;
   auto scene = model::build_scene(doc_);
   for (const auto& w : scene.warnings) log("geometry: " + w);
+  if (!renderer_.scene().bounds.valid() && scene.bounds.valid()) fit_pending_ = true;  // first elements appeared
   renderer_.upload(scene);
   uploaded_revision_ = doc_.revision();
   if (render_opts_.selected && !doc_.find(render_opts_.selected)) render_opts_.selected = 0;
@@ -251,6 +266,7 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
   mcp_ = std::make_unique<mcp::McpServer>("mcc-bim-studio", std::string(version()), &dispatcher_);
   mcp::ModelToolHooks hooks;
   hooks.on_change = [this] { dirty_ = true; };
+  hooks.confidence_threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
   hooks.project_name = [this] { return path_ ? core::to_utf8(path_->stem()) : std::string("MCC BIM Studio project"); };
   hooks.default_ifc_path = [this] {
     if (path_) return fs::path(*path_).replace_extension(".ifc");
@@ -266,7 +282,8 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
   };
   mcp::register_model_tools(*mcp_, doc_, hooks);
   mcp::register_drawing_tools(*mcp_, drawings_);
-  pipe_ = std::make_unique<mcp::PipeServer>(pipe_name, *mcp_);
+  agent::register_job_tools(*mcp_, job_ctx_);
+  pipe_ =std::make_unique<mcp::PipeServer>(pipe_name, *mcp_);
   std::string err;
   int len = WideCharToMultiByte(CP_UTF8, 0, pipe_name.c_str(), -1, nullptr, 0, nullptr, nullptr);
   std::string pipe_utf8(len > 0 ? len - 1 : 0, '\0');
@@ -320,32 +337,6 @@ void StudioApp::probe_agent_async() {
   });
 }
 
-void StudioApp::draw_chat() {
-  if (!ImGui::Begin(kChat)) {
-    ImGui::End();
-    return;
-  }
-  ImGui::TextDisabled("Model: %s  (%s)", vlm_cfg_.model.c_str(), vlm_cfg_.base_url.c_str());
-  if (probing_) {
-    ImGui::TextColored(ImVec4(0.9f, 0.8f, 0.3f, 1), "Checking the model (text, image, tool calling)...");
-  } else if (capabilities_) {
-    const auto& c = *capabilities_;
-    ImVec4 col = !c.online() ? ImVec4(1, 0.4f, 0.3f, 1) : (c.vision_ok && c.tools_ok ? ImVec4(0.5f, 0.9f, 0.5f, 1) : ImVec4(1, 0.75f, 0.3f, 1));
-    ImGui::PushStyleColor(ImGuiCol_Text, col);
-    ImGui::TextWrapped("%s", c.summary().c_str());
-    ImGui::PopStyleColor();
-    if (c.online() && !c.vision_ok)
-      ImGui::TextWrapped("This model could not read the test image: steps that need to look at drawings will be refused.");
-    if (c.online() && !c.tools_ok) ImGui::TextWrapped("Native tool calling failed: the agent will use structured-JSON mode.");
-  }
-  ImGui::BeginDisabled(probing_);
-  if (ImGui::SmallButton("Re-check model")) probe_agent_async();
-  ImGui::EndDisabled();
-  ImGui::Separator();
-  ImGui::TextWrapped("Conversation and build jobs arrive with the agent loop (task group 8).");
-  ImGui::End();
-}
-
 void StudioApp::detect_grids_async(const std::string& sheet_id) {
   if (detecting_ || !mcp_) return;
   if (detect_thread_.joinable()) detect_thread_.join();
@@ -375,10 +366,15 @@ void StudioApp::detect_grids_async(const std::string& sheet_id) {
 // ---------------- file ----------------
 
 void StudioApp::new_project() {
+  if (agent_busy_) throw std::runtime_error("the agent is working: pause it and wait for it to stop first");
   doc_ = model::Document{};
   drawings_.sheets.clear();
   drawings_.grids.clear();
+  drawings_.sheet_info.clear();
   path_.reset();
+  open_job_store();
+  chat_.clear();
+  qa_history_.clear();
   dirty_ = false;
   fit_pending_ = true;
   render_opts_ = {};
@@ -386,25 +382,39 @@ void StudioApp::new_project() {
 }
 
 void StudioApp::open_project(const fs::path& p) {
+  if (agent_busy_) throw std::runtime_error("the agent is working: pause it and wait for it to stop first");
   model::Document d;
   std::vector<fs::path> drawing_files;
+  nlohmann::json sheet_info = nlohmann::json::object();
   {
     model::ProjectFile pf(p);
     pf.load(d);
-    SQLite::Statement q(pf.db(), "SELECT value FROM meta WHERE key='drawings'");
-    if (q.executeStep())
-      for (const auto& f : nlohmann::json::parse(q.getColumn(0).getString(), nullptr, false))
-        if (f.is_string()) drawing_files.push_back(core::from_utf8(f.get<std::string>()));
+    SQLite::Statement q(pf.db(), "SELECT key, value FROM meta WHERE key IN ('drawings', 'sheet_info')");
+    while (q.executeStep()) {
+      nlohmann::json v = nlohmann::json::parse(q.getColumn(1).getString(), nullptr, false);
+      if (q.getColumn(0).getString() == "drawings" && v.is_array()) {
+        for (const auto& f : v)
+          if (f.is_string()) drawing_files.push_back(core::from_utf8(f.get<std::string>()));
+      } else if (v.is_object()) {
+        sheet_info = v;
+      }
+    }
   }
   doc_ = std::move(d);
   drawings_.sheets.clear();
   drawings_.grids.clear();
+  drawings_.sheet_info.clear();
   add_drawings(drawing_files);
+  for (const auto& [id, info] : sheet_info.items())
+    if (drawings_.sheets.find(id)) drawings_.sheet_info[id] = info;
   path_ = p;
   dirty_ = false;
   fit_pending_ = true;
   render_opts_ = {};
+  chat_.clear();
+  qa_history_.clear();
   log(std::format("Opened {} ({} elements)", p.string(), doc_.size()));
+  open_job_store();
 }
 
 void StudioApp::save_project(const fs::path& p) {
@@ -417,10 +427,19 @@ void StudioApp::save_project(const fs::path& p) {
                                   "ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     up.bind(1, files.dump());
     up.exec();
+    nlohmann::json info = nlohmann::json::object();
+    for (const auto& [id, i] : drawings_.sheet_info) info[id] = i;
+    up.reset();
+    SQLite::Statement up2(pf.db(), "INSERT INTO meta(key, value) VALUES('sheet_info', ?) "
+                                   "ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+    up2.bind(1, info.dump());
+    up2.exec();
   }
+  const bool moved = !path_ || *path_ != p;
   path_ = p;
   dirty_ = false;
   log("Saved " + p.string());
+  if (moved) open_job_store();  // jobs live in the project file
 }
 
 // ---------------- frame ----------------
@@ -429,6 +448,15 @@ void StudioApp::frame() {
   glfwPollEvents();
   dispatcher_.run_pending();  // MCP tool calls run here, on the model thread
   sync_scene();
+  if (build_on_start_ && !probing_ && capabilities_) {
+    build_on_start_ = false;
+    start_build(false);
+  }
+  if (ask_on_start_ && !probing_ && capabilities_ && !agent_busy_ && !build_on_start_) {
+    std::string q = *ask_on_start_;
+    ask_on_start_.reset();
+    send_chat(q);
+  }
   ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplGlfw_NewFrame();
   ImGui::NewFrame();
@@ -462,8 +490,9 @@ void StudioApp::frame() {
   draw_properties();
   viewer_.draw(kDrawings, drawings_, [this](const std::string& id) { detect_grids_async(id); }, detecting_.load());
   draw_chat();
-  draw_placeholder(kProgress, "Job queue progress per storey and category (task group 8).");
-  draw_placeholder(kUncertain, "Open uncertainties to answer or dismiss (task group 9).");
+  refresh_agent_cache();
+  draw_progress();
+  draw_uncertainties();
   draw_placeholder(kMemory, "Lessons, teaching summaries and the visual memory dictionary (task group 9).");
   draw_log();
 
@@ -476,7 +505,7 @@ void StudioApp::frame() {
   glClear(GL_COLOR_BUFFER_BIT);
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   ++frame_count_;
-  if (ui_capture_ && frame_count_ > 90 && !detecting_ && !probing_) {
+  if (ui_capture_ && frame_count_ > 90 && !detecting_ && !probing_ && !agent_busy_ && !build_on_start_ && !ask_on_start_) {
     std::vector<std::uint8_t> px(std::size_t(w) * h * 4), flipped(px.size());
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadBuffer(GL_BACK);
@@ -518,7 +547,7 @@ void StudioApp::draw_menu() {
 
   if (!ImGui::BeginMainMenuBar()) return;
   if (ImGui::BeginMenu("File")) {
-    if (ImGui::MenuItem("New")) new_project();
+    if (ImGui::MenuItem("New")) guarded([&] { new_project(); });
     if (ImGui::MenuItem("Open...")) guarded([&] { if (auto p = file_dialog(false)) open_project(*p); });
     if (ImGui::MenuItem("Save", "Ctrl+S")) guarded([&] {
       if (path_) save_project(*path_);

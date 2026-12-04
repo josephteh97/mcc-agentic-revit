@@ -65,15 +65,15 @@
 
 ## 8. Agent loop and job runner
 
-- [ ] 8.1 Tool-calling loop over the in-process MCP registry with a step limit and error feedback
-- [ ] 8.2 Ingest stage: sheet classification and storey/drawing number capture
-- [ ] 8.3 Planner: per-storey work list with evidence, persisted to the queue
-- [ ] 8.4 Executor: run-until-empty, per-item failure isolation, confidence threshold → Verified / Unverified / skipped
-- [ ] 8.5 Per-category self-check (snapshot_view vs drawing crop) → uncertainties
-- [ ] 8.6 Checkpoint/resume: roll back `running` steps on startup and continue
-- [ ] 8.7 Completion report in chat; pause/resume controls
-- [ ] 8.8 Cited Q&A mode for free-form questions
-- [ ] 8.9 Tests with a mock VLM: one failing item doesn't stop the job; resume produces no duplicates
+- [x] 8.1 Tool-calling loop over the in-process MCP registry with a step limit and error feedback
+- [x] 8.2 Ingest stage: sheet classification and storey/drawing number capture
+- [x] 8.3 Planner: per-storey work list with evidence, persisted to the queue
+- [x] 8.4 Executor: run-until-empty, per-item failure isolation, confidence threshold → Verified / Unverified / skipped
+- [x] 8.5 Per-category self-check (snapshot_view vs drawing crop) → uncertainties
+- [x] 8.6 Checkpoint/resume: roll back `running` steps on startup and continue
+- [x] 8.7 Completion report in chat; pause/resume controls
+- [x] 8.8 Cited Q&A mode for free-form questions
+- [x] 8.9 Tests with a mock VLM: one failing item doesn't stop the job; resume produces no duplicates
 
 ## 9. Learn-and-do
 

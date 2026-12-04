@@ -55,10 +55,12 @@ json batch(const char* field, json item_schema) {
 
 // ---------------- helpers ----------------
 
-Provenance provenance_from(const json& it) {
+// Below the confidence threshold an element is Unverified, whatever status the caller asked for.
+Provenance provenance_from(const json& it, double threshold) {
   Provenance p;
   p.confidence = it.value("confidence", 1.0);
   p.status = it.value("status", std::string("Verified")) == "Unverified" ? Status::Unverified : Status::Verified;
+  if (p.confidence < threshold) p.status = Status::Unverified;
   if (it.contains("evidence")) p.evidence = it["evidence"].get<std::vector<Evidence>>();
   return p;
 }
@@ -200,7 +202,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                    [d, hooks](const json& a) {
                      return ToolOutput{run_batch(*d, a, "levels", *hooks, [&](const json& it) {
                        std::string name = it["name"];
-                       return upsert(*d, it.value("key", "level:" + name), Level{name, it["elevation"]}, provenance_from(it));
+                       return upsert(*d, it.value("key", "level:" + name), Level{name, it["elevation"]}, provenance_from(it, hooks->confidence_threshold));
                      })};
                    }});
 
@@ -210,7 +212,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                      return ToolOutput{run_batch(*d, a, "grids", *hooks, [&](const json& it) {
                        std::string label = it["label"];
                        Grid g{label, resolve_point(*d, it["start"]), resolve_point(*d, it["end"])};
-                       return upsert(*d, it.value("key", "grid:" + label), g, provenance_from(it));
+                       return upsert(*d, it.value("key", "grid:" + label), g, provenance_from(it, hooks->confidence_threshold));
                      })};
                    }});
 
@@ -292,7 +294,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                                                  ? std::format("col:{}:{}/{}", base, it["at_grid"][0].get<std::string>(),
                                                                it["at_grid"][1].get<std::string>())
                                                  : std::format("col:{}:{},{}", base, fmt_mm(pos.x), fmt_mm(pos.y)));
-           return upsert(*d, key, Column{it["type"], base, it["top_level"], pos, it.value("rotation_deg", 0.0)}, provenance_from(it));
+           return upsert(*d, key, Column{it["type"], base, it["top_level"], pos, it.value("rotation_deg", 0.0)}, provenance_from(it, hooks->confidence_threshold));
          })};
        }});
 
@@ -305,7 +307,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                        Vec2 s = resolve_point(*d, it["start"]), e = resolve_point(*d, it["end"]);
                        std::string lv = it["level"];
                        std::string key = it.value("key", std::format("beam:{}:{},{}-{},{}", lv, fmt_mm(s.x), fmt_mm(s.y), fmt_mm(e.x), fmt_mm(e.y)));
-                       return upsert(*d, key, Beam{it["type"], lv, s, e, it.value("top_offset", 0.0)}, provenance_from(it));
+                       return upsert(*d, key, Beam{it["type"], lv, s, e, it.value("top_offset", 0.0)}, provenance_from(it, hooks->confidence_threshold));
                      })};
                    }});
 
@@ -318,7 +320,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                        for (const auto& p : it["boundary"]) pts.push_back(resolve_point(*d, p));
                        std::string lv = it["level"];
                        std::string key = it.value("key", std::format("slab:{}:{},{}:{}", lv, fmt_mm(pts[0].x), fmt_mm(pts[0].y), pts.size()));
-                       return upsert(*d, key, Slab{it["type"], lv, pts}, provenance_from(it));
+                       return upsert(*d, key, Slab{it["type"], lv, pts}, provenance_from(it, hooks->confidence_threshold));
                      })};
                    }});
 
@@ -330,7 +332,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                        Vec2 s = resolve_point(*d, it["start"]), e = resolve_point(*d, it["end"]);
                        std::string base = it["base_level"];
                        std::string key = it.value("key", std::format("wall:{}:{},{}-{},{}", base, fmt_mm(s.x), fmt_mm(s.y), fmt_mm(e.x), fmt_mm(e.y)));
-                       return upsert(*d, key, Wall{it["type"], base, it["top_level"], s, e}, provenance_from(it));
+                       return upsert(*d, key, Wall{it["type"], base, it["top_level"], s, e}, provenance_from(it, hooks->confidence_threshold));
                      })};
                    }});
 
@@ -368,6 +370,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
            if (it.contains("status")) p.status = it["status"] == "Unverified" ? Status::Unverified : Status::Verified;
            if (it.contains("confidence")) p.confidence = it["confidence"];
            if (it.contains("evidence")) p.evidence = it["evidence"].get<std::vector<Evidence>>();
+           if (p.confidence < hooks->confidence_threshold) p.status = Status::Unverified;
            std::string key = e->key;
            d->update(id, element_data_from_json(e->category(), data), p);
            return Upserted{id, key, "updated"};

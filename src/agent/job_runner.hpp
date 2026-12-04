@@ -1,0 +1,86 @@
+#pragma once
+// Runs a build job to completion: ingest -> plan -> work items one by one until none are pending.
+//   - each item starts from a clean slate (elements of its step are removed first), so re-runs and
+//     crash recovery never duplicate anything
+//   - one item failing never stops the job: it becomes "uncertain" with a question for the user
+//   - grids come straight from detect_grids (no model guesswork); levels and elements are built by the
+//     agent loop; "check" items compare a top view of the model with the plan sheet
+//   - the project is checkpointed after every item; pause takes effect between items
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+#include "agent/agent_loop.hpp"
+#include "agent/job_store.hpp"
+#include "agent/job_tools.hpp"
+#include "agent/planner.hpp"
+#include "agent/probe.hpp"
+
+namespace mcc::agent {
+
+struct RunnerConfig {
+  int max_steps_per_item = 14;
+  double confidence_threshold = 0.7;
+  std::string project_name;
+  std::vector<std::string> lessons;  // injected into every system prompt (learn-and-do)
+};
+
+struct RunnerHooks {
+  std::function<void(const std::string&)> log;
+  std::function<void()> checkpoint;  // persist the model (+ queue) after each item
+  std::function<void(const WorkItem&)> item_changed;
+  std::function<void(const ToolCall&, const nlohmann::json&)> on_tool;
+};
+
+class JobRunner {
+ public:
+  enum class Outcome { Finished, Paused, Offline };
+
+  JobRunner(mcp::McpServer& server, JobToolContext& tools_ctx, JobStore& store, const VlmClient* client, CapabilityReport caps,
+            RunnerConfig cfg, RunnerHooks hooks);
+
+  // Classifies sheets, plans the work and stores it. Returns the job id.
+  std::int64_t start(const PlanOptions& opts);
+  // Puts items left "running" by a crash back to pending (their partial elements are removed when they rerun).
+  std::vector<WorkItem> recover(std::int64_t job_id);
+  // Processes pending items until none remain, `pause` is set, or the model endpoint fails.
+  Outcome run(std::int64_t job_id, const std::atomic<bool>& pause);
+
+  nlohmann::json report(std::int64_t job_id);
+  static std::string report_text(const nlohmann::json& report);
+
+ private:
+  struct ItemOutcome {
+    std::string status;
+    nlohmann::json result = nlohmann::json::object();
+  };
+  ItemOutcome execute(const WorkItem& item, const std::atomic<bool>& pause);
+  ItemOutcome run_grids(const WorkItem& item);
+  ItemOutcome run_agent_item(const WorkItem& item, const std::string& instructions, const std::atomic<bool>& pause);
+  ItemOutcome run_check(const WorkItem& item);
+  std::string level_instructions(const WorkItem& item);
+  std::string element_instructions(const WorkItem& item, std::string* blocker);
+
+  void clear_step(const std::string& step_id);
+  void close_open_step();
+  void ask(const WorkItem& item, const std::string& question, const nlohmann::json& element_ids = nlohmann::json::array(),
+           const std::string& best_guess = "");
+  nlohmann::json tool(const std::string& name, const nlohmann::json& args);
+  void log(const std::string& msg) const {
+    if (hooks_.log) hooks_.log(msg);
+  }
+
+  mcp::McpServer& server_;
+  JobToolContext& tools_ctx_;
+  JobStore& store_;
+  const VlmClient* client_;
+  CapabilityReport caps_;
+  RunnerConfig cfg_;
+  RunnerHooks hooks_;
+  std::int64_t job_id_ = 0;
+};
+
+}  // namespace mcc::agent

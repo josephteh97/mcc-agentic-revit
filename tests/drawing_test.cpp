@@ -211,6 +211,20 @@ TEST(GridDetect, MrsReferenceSheet) {
   EXPECT_DOUBLE_EQ(max_y, 11450);
   // the grid labels exist in the PDF text layer where the detector put them
   EXPECT_FALSE(ds.search("RRC6", false, true, id).empty());
+
+  // the plain bay table the agent reads: 5700 x5 + 6000 (V), 6525 / 2125 / 2800 (H, top to bottom)
+  json t = drawing::to_json(r);
+  ASSERT_EQ(t["v_bays"].size(), 6u);
+  EXPECT_EQ(t["v_bays"][0]["from"], "RRC6 1");
+  EXPECT_EQ(t["v_bays"][0]["to"], "RRC6 2");
+  EXPECT_EQ(t["v_bays"][0]["mm"], 5700);
+  EXPECT_EQ(t["v_bays"][5]["mm"], 6000);
+  EXPECT_TRUE(t["v_bays"][5]["figured"]);
+  ASSERT_EQ(t["h_bays"].size(), 3u);
+  EXPECT_EQ(t["h_bays"][0]["mm"], 6525);
+  EXPECT_EQ(t["h_bays"][1]["mm"], 2125);
+  EXPECT_EQ(t["h_bays"][2]["mm"], 2800);
+  EXPECT_FALSE(t.contains("px_per_mm"));
 }
 
 TEST(DrawingTools, McpRoundTrip) {

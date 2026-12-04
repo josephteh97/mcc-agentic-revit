@@ -33,6 +33,9 @@ int main(int argc, char** argv) {
     else if (a == "--model") opts.model_override = next();
     else if (a == "--no-agent") opts.probe_agent = false;
     else if (a == "--probe") probe_only = true;
+    else if (a == "--build") opts.build = true;
+    else if (a == "--ask") opts.ask = next();
+    else if (a == "--save-as") opts.save_as = std::filesystem::path(next());
     else if (a == "--snapshot") { opts.snapshot.emplace(); opts.snapshot->output = next(); }
     else if (a == "--level") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->level = next(); }
     else if (a == "--plan") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->plan = true; }
