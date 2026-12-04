@@ -9,6 +9,7 @@
 #include "agent/job_store.hpp"
 #include "agent/job_tools.hpp"
 #include "agent/planner.hpp"
+#include "agent/teaching.hpp"
 #include "core/config.hpp"
 #include "core/utf8.hpp"
 #include "mcp/drawing_tools.hpp"
@@ -314,7 +315,8 @@ TEST(JobRunner, StepsAreTheRunnersNotTheAgents) {
 }
 
 // Live run, qwen3.5:4b on a plan-only set: the levels item ended without levels and without a question.
-TEST(JobRunner, MissingLevelsAreAskedForOnce) {
+// Since D14 (incomplete drawings) the levels are built on an assumed storey height and the build goes on.
+TEST(JobRunner, MissingLevelsAreAssumedAskedForOnceAndTheBuildContinues) {
   Rig rig("mcc_job_levels.mccbim");
   MockServer srv([](const json&) { return reply_text("Here is an overview of the grid on this sheet..."); });  // never creates levels
   VlmClient client(srv.config());
@@ -340,13 +342,70 @@ TEST(JobRunner, MissingLevelsAreAskedForOnce) {
   std::atomic<bool> pause{false};
   runner.run(job, pause);
   auto all = rig.store->items(job);
-  EXPECT_EQ(all[0].status, "uncertain");
-  EXPECT_EQ(all[1].status, "uncertain");
-  EXPECT_EQ(all[2].status, "uncertain");
+  EXPECT_EQ(all[0].status, "done");
+  EXPECT_NE(all[1].status, "uncertain");  // not blocked: the element items ran (this mock model builds nothing)
+  EXPECT_NE(all[2].status, "uncertain");
+  const model::Level* l5 = rig.doc.find_level("L5");
+  const model::Level* l6 = rig.doc.find_level("L6");
+  ASSERT_TRUE(l5 && l6);
+  EXPECT_DOUBLE_EQ(l5->elevation, 17000);  // the rig has L3 at 9000: + 2 x 4000
+  EXPECT_DOUBLE_EQ(l6->elevation, 21000);  // the level above
+  for (const char* n : {"L5", "L6"}) {
+    auto q = rig.server.call_tool("query_elements", {{"category", "Level"}, {"status", "Unverified"}})["structuredContent"];
+    EXPECT_EQ(q.value("count", 0), 2) << n;
+  }
   auto open = rig.store->uncertainties(job, "open");
-  ASSERT_EQ(open.size(), 2u) << open[0].question;  // the elevation question, and one (deduplicated) blocker
+  ASSERT_EQ(open.size(), 1u) << open[0].question;  // one question naming the guess
   EXPECT_NE(open[0].question.find("L5"), std::string::npos);
-  EXPECT_NE(open[0].question.find("elevation"), std::string::npos);
+  EXPECT_NE(open[0].question.find("17000"), std::string::npos);
+  EXPECT_EQ(open[0].element_ids.size(), 2u);
+
+  // the user's answer corrects the guess in place (no "level already exists")
+  std::string done = create_stated_levels(rig.server, extract_levels("L5 is at 18000 mm, L6 at 22500 mm"), "lesson-1", "L5 is at 18000 mm, L6 at 22500 mm");
+  EXPECT_NE(done.find("corrected"), std::string::npos) << done;
+  EXPECT_DOUBLE_EQ(rig.doc.find_level("L5")->elevation, 18000);
+  EXPECT_DOUBLE_EQ(rig.doc.find_level("L6")->elevation, 22500);
+  auto q = rig.server.call_tool("query_elements", {{"category", "Level"}, {"status", "Unverified"}})["structuredContent"];
+  EXPECT_EQ(q.value("count", -1), 0);
+}
+
+TEST(JobRunner, CannotAnswerKeepsTheGuessAsAssumed) {
+  Rig rig("mcc_job_assumed.mccbim");
+  rig.server.call_tool("create_levels", {{"step_id", "levels"},
+                                         {"levels", json::array({{{"name", "L9"}, {"elevation", 40000}, {"confidence", 0.3}, {"status", "Unverified"}}})}});
+  auto created = rig.server.call_tool("query_elements", {{"category", "Level"}, {"status", "Unverified"}})["structuredContent"]["elements"];
+  ASSERT_EQ(created.size(), 1u);
+  const model::ElementId id = created[0]["id"];
+  EXPECT_EQ(mark_assumed(rig.server, json::array({id}), "assume-1"), 1);
+  const auto* e = rig.doc.find(id);
+  EXPECT_EQ(e->provenance.status, model::Status::Assumed);  // stays Assumed although confidence 0.3 < threshold
+  EXPECT_DOUBLE_EQ(std::get<model::Level>(e->data).elevation, 40000);
+  json s = rig.server.call_tool("get_model_summary", json::object())["structuredContent"];
+  EXPECT_EQ(s.value("assumed", 0), 1);
+  EXPECT_EQ(s.value("unverified", 0), 0);
+}
+
+TEST(Incomplete, LevelGuessesFollowKnownLevels) {
+  auto g = guess_levels({{"L1", 0}, {"L2", 4500}}, {"L2", "L3", "L4"}, 4000);
+  ASSERT_EQ(g.size(), 3u);  // L3, L4 and the level above (L5)
+  EXPECT_EQ(g[0].name, "L3");
+  EXPECT_DOUBLE_EQ(g[0].elevation_mm, 8500);
+  EXPECT_DOUBLE_EQ(g[1].elevation_mm, 12500);
+  EXPECT_EQ(g[2].name, "L5");
+  EXPECT_DOUBLE_EQ(g[2].elevation_mm, 16500);
+  auto b = guess_levels({}, {"B1"}, 3500);
+  ASSERT_EQ(b.size(), 2u);
+  EXPECT_DOUBLE_EQ(b[0].elevation_mm, -3500);
+  EXPECT_EQ(b[1].name, "RF");
+  EXPECT_DOUBLE_EQ(b[1].elevation_mm, 0);
+  EXPECT_TRUE(guess_levels({{"L2", 4000}, {"L3", 8000}}, {"L2"}, 4000).empty());  // nothing missing
+}
+
+TEST(Incomplete, CannotAnswerPhrases) {
+  for (const char* t : {"I don't know", "dont know", "No idea", "not sure", "can't tell from the drawings", "Not available", "unknown", "N/A",
+                        "I don\xE2\x80\x99t know"})
+    EXPECT_TRUE(is_cannot_answer(t)) << t;
+  for (const char* t : {"L2 is at 4500 mm", "not sure, about 4500", "C1 is 800x800", "yes"}) EXPECT_FALSE(is_cannot_answer(t)) << t;
 }
 
 // Live run, qwen3.5:4b: work items called set_properties on elements they had not built (a grid line).

@@ -840,7 +840,7 @@ void StudioApp::draw_viewport() {
   if (ImGui::Button("Capture view")) capture_3d_wanted_ = true;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach this view to the chat message; mark elements on it, then say what to change");
   ImGui::SameLine();
-  ImGui::TextDisabled("orange = Unverified, pink = is this what you meant?   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select");
+  ImGui::TextDisabled("orange = Unverified, purple = Assumed, pink = is this what you meant?   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select");
 
   ImVec2 avail = ImGui::GetContentRegionAvail();
   int w = std::max(int(avail.x), 1), h = std::max(int(avail.y), 1);
@@ -931,9 +931,11 @@ void StudioApp::draw_properties() {
   ImGui::TextUnformatted(nlohmann::json(e->data).dump(2).c_str());
   ImGui::SeparatorText("Provenance");
   const auto& p = e->provenance;
-  bool unverified = p.status == model::Status::Unverified;
-  ImGui::TextColored(unverified ? ImVec4(1, 0.6f, 0.2f, 1) : ImVec4(0.5f, 0.9f, 0.5f, 1), "%s",
-                     model::to_string(p.status));
+  ImGui::TextColored(p.status == model::Status::Unverified ? ImVec4(1, 0.6f, 0.2f, 1)
+                     : p.status == model::Status::Assumed  ? ImVec4(0.7f, 0.5f, 1, 1)
+                                                           : ImVec4(0.5f, 0.9f, 0.5f, 1),
+                     "%s", model::to_string(p.status));
+  if (p.status == model::Status::Assumed) ImGui::TextDisabled("(a best guess: the drawings do not give it and you could not confirm it)");
   ImGui::SameLine();
   ImGui::Text("confidence %.2f   step %s", p.confidence, p.step_id.c_str());
   if (p.evidence.empty()) ImGui::TextDisabled("No evidence recorded.");

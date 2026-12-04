@@ -1,6 +1,8 @@
 #include "agent/teaching.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <cctype>
 #include <format>
 #include <regex>
@@ -231,20 +233,74 @@ std::vector<LevelFact> extract_levels(const std::string& text) {
 
 std::string create_stated_levels(mcp::McpServer& server, const std::vector<LevelFact>& facts, const std::string& step, const std::string& quote) {
   if (facts.empty()) return {};
-  json levels = json::array();
-  for (const auto& f : facts)
-    levels.push_back({{"name", f.name},
-                      {"elevation", f.elevation_mm},
-                      {"key", "level:" + f.name},
-                      {"confidence", 0.95},
-                      {"status", "Verified"},
-                      {"evidence", json::array({{{"sheet_id", "user"}, {"quote", quote.substr(0, 300)}}})}});
-  json r = server.call_tool("create_levels", {{"step_id", step}, {"levels", levels}});
-  std::string s;
-  for (const auto& f : facts) s += std::format("{}{} at {:.0f} mm", s.empty() ? "created levels " : ", ", f.name, f.elevation_mm);
-  if (r.value("isError", false)) return "could not create the levels: " + AgentLoop::result_text(r);
-  int failed = r["structuredContent"].value("error_count", 0);
-  return failed ? s + std::format(" ({} failed: {})", failed, r["structuredContent"]["results"].dump().substr(0, 300)) : s;
+  // Levels that already exist (e.g. built on an assumed elevation because the drawings did not give it)
+  // are corrected in place: elements refer to levels by name, so they follow the new elevation.
+  struct Existing {
+    std::int64_t id;
+    double elevation;
+    std::string status;
+  };
+  std::map<std::string, Existing> existing;
+  json q = server.call_tool("query_elements", {{"category", "Level"}, {"limit", 2000}});
+  for (const auto& e : q.value("structuredContent", json::object()).value("elements", json::array())) {
+    const json d = e.value("data", json::object());
+    existing[d.value("name", "")] = {e.value("id", std::int64_t(0)), d.value("elevation", 0.0),
+                                     e.value("provenance", json::object()).value("status", "Verified")};
+  }
+  const json evidence = json::array({{{"sheet_id", "user"}, {"quote", quote.substr(0, 300)}}});
+  json create = json::array(), updates = json::array();
+  std::string created, moved;
+  for (const auto& f : facts) {
+    auto it = existing.find(f.name);
+    if (it == existing.end()) {
+      create.push_back({{"name", f.name}, {"elevation", f.elevation_mm}, {"key", "level:" + f.name}, {"confidence", 0.95}, {"status", "Verified"},
+                        {"evidence", evidence}});
+      created += std::format("{}{} at {:.0f} mm", created.empty() ? "" : ", ", f.name, f.elevation_mm);
+    } else if (std::abs(it->second.elevation - f.elevation_mm) > 0.5 || it->second.status != "Verified") {
+      updates.push_back({{"element_id", it->second.id}, {"data", {{"elevation", f.elevation_mm}}}, {"status", "Verified"}, {"confidence", 0.95},
+                         {"evidence", evidence}});
+      moved += std::abs(it->second.elevation - f.elevation_mm) > 0.5
+                   ? std::format("{}{} {:.0f} -> {:.0f} mm", moved.empty() ? "" : ", ", f.name, it->second.elevation, f.elevation_mm)
+                   : std::format("{}{} at {:.0f} mm confirmed", moved.empty() ? "" : ", ", f.name, f.elevation_mm);
+    }
+  }
+  std::string s, errors;
+  auto run = [&](const char* tool_name, const char* field, const json& items) {
+    if (items.empty()) return;
+    json r = server.call_tool(tool_name, {{"step_id", step}, {field, items}});
+    if (r.value("isError", false)) errors += std::string(tool_name) + ": " + AgentLoop::result_text(r) + "; ";
+    else if (int failed = r["structuredContent"].value("error_count", 0))
+      errors += std::format("{}: {} failed {}; ", tool_name, failed, r["structuredContent"]["results"].dump().substr(0, 300));
+  };
+  run("create_levels", "levels", create);
+  run("set_properties", "updates", updates);
+  if (!created.empty()) s += "created levels " + created;
+  if (!moved.empty()) s += (s.empty() ? "" : "; ") + std::string("corrected levels ") + moved;
+  if (s.empty()) s = "the levels you gave already exist";
+  if (!errors.empty()) s += " (" + errors + ")";
+  return s;
+}
+
+bool is_cannot_answer(const std::string& answer) {
+  std::string a;
+  for (char c : answer) a += char(std::tolower(static_cast<unsigned char>(c)));
+  for (std::size_t at; (at = a.find("\xE2\x80\x99")) != std::string::npos;) a.replace(at, 3, "'");  // typographic apostrophe
+  if (a.size() > 120) return false;  // a long reply carries information: treat it as an answer
+  if (std::any_of(a.begin(), a.end(), [](unsigned char c) { return std::isdigit(c); })) return false;  // "not sure, about 4500"
+  static const std::regex re(
+      R"(\b(i\s*)?(don'?t|do not|dont)\s+know\b|\bno idea\b|\bnot sure\b|\b(can'?t|cannot|can not)\s+(answer|tell|say|confirm|find)\b|)"
+      R"(\bnot (available|given|shown|known|stated)\b|\bunknown\b|\bno (info|information|data)\b|^\s*(n/?a|idk|-)\s*$)");
+  return std::regex_search(a, re);
+}
+
+int mark_assumed(mcp::McpServer& server, const json& element_ids, const std::string& step) {
+  json updates = json::array();
+  for (const auto& id : element_ids)
+    if (id.is_number_integer()) updates.push_back({{"element_id", id}, {"status", "Assumed"}});
+  if (updates.empty()) return 0;
+  json r = server.call_tool("set_properties", {{"step_id", step}, {"updates", updates}});
+  if (r.value("isError", false)) throw std::runtime_error(AgentLoop::result_text(r));
+  return r["structuredContent"].value("ok_count", 0);
 }
 
 // ---------------- confirm ----------------

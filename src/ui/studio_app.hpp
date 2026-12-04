@@ -106,6 +106,7 @@ class StudioApp {
   // learn-and-do (agent_panels.cpp / memory_panel.cpp)
   std::vector<float> embed_text(const std::string& text);  // empty when no embedding model; any thread
   void confirm_proposal();
+  void cannot_answer(const agent::Uncertainty& u);  // keep the best guess as Assumed
   void draw_memory();
   void release_memory_thumbs();
   std::string project_name() const;

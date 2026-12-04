@@ -336,6 +336,7 @@ void StudioApp::start_build(bool resume) {
   if (!caps.online()) post_chat("system", "The model is offline: only the grid can be built; other work items will wait as questions.");
   agent::RunnerConfig cfg;
   cfg.max_steps_per_item = config_.get<int>("/agent/max_tool_steps_per_item"_json_pointer, 12);
+  cfg.assumed_storey_height_mm = config_.get<double>("/agent/assumed_storey_height_mm"_json_pointer, 4000.0);
   cfg.confidence_threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
   cfg.project_name = project_name();
   cfg.memory = memory_.get();
@@ -635,6 +636,10 @@ void StudioApp::draw_uncertainties() {
       answer_buf_[0] = 0;
     }
     ImGui::SameLine();
+    if (ImGui::SmallButton("Can't answer")) cannot_answer(u);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("The drawings and you don't have it: keep the agent's best guess, marked Assumed (purple)");
+    ImGui::SameLine();
     if (ImGui::SmallButton("Dismiss") && jobs_) {
       jobs_->resolve_uncertainty(u.id, "dismissed");
       cache_time_ = -1;
@@ -646,7 +651,11 @@ void StudioApp::draw_uncertainties() {
       bool go = ImGui::InputTextWithHint("##answer", "your answer...", answer_buf_, sizeof answer_buf_, ImGuiInputTextFlags_EnterReturnsTrue);
       ImGui::SameLine();
       go = ImGui::Button("Send") || go;
-      if (go && answer_buf_[0]) {
+      if (go && answer_buf_[0] && agent::is_cannot_answer(answer_buf_)) {
+        cannot_answer(u);
+        answering_id_ = 0;
+        answer_buf_[0] = 0;
+      } else if (go && answer_buf_[0]) {
         // Routed through chat: the agent summarises what it learned and the user confirms before anything is saved.
         send_chat(std::format("Answer to question #{} (\"{}\"): {}", u.id, u.question, answer_buf_));
         answering_id_ = 0;
@@ -657,6 +666,25 @@ void StudioApp::draw_uncertainties() {
     ImGui::PopID();
   }
   ImGui::End();
+}
+
+// Incomplete drawings (D14): the user cannot answer, so the best guess stays, marked Assumed (purple).
+void StudioApp::cannot_answer(const agent::Uncertainty& u) {
+  if (!jobs_ || agent_busy_) return;
+  int marked = 0;
+  try {
+    marked = agent::mark_assumed(*mcp_, u.element_ids, std::format("assume-{}", u.id));
+  } catch (const std::exception& ex) {
+    post_chat("system", std::format("Could not mark the guess for question #{} as assumed: {}", u.id, ex.what()));
+    return;
+  }
+  jobs_->resolve_uncertainty(u.id, "unanswerable", "the user could not answer; best guess kept as Assumed");
+  cache_time_ = -1;
+  if (marked) dirty_ = true;
+  post_chat("system", marked ? std::format("Question #{}: keeping the best guess{} for {} element(s), marked Assumed (purple). "
+                                           "You can still correct it later in chat.",
+                                           u.id, u.best_guess.empty() ? "" : " (" + u.best_guess + ")", marked)
+                             : std::format("Question #{} closed as unanswerable; nothing was built for it, so nothing is assumed.", u.id));
 }
 
 }  // namespace mcc::ui

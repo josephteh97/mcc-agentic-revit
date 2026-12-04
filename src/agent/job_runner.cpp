@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <format>
+#include <cmath>
 #include <map>
+#include <regex>
 #include <set>
 
 #include "agent/ingest.hpp"
@@ -22,6 +24,17 @@ std::string list_names(const json& arr, const char* field) {
   std::string s;
   for (const auto& x : arr) s += (s.empty() ? "" : ", ") + x.value(field, std::string{});
   return s.empty() ? "(none)" : s;
+}
+
+struct StoreyName {
+  std::string prefix;
+  int number = -1;  // -1: no number
+};
+StoreyName split_storey(const std::string& name) {
+  static const std::regex re(R"(^([A-Za-z]*)(\d+)$)");
+  std::smatch m;
+  if (std::regex_match(name, m, re)) return {m[1].str(), std::stoi(m[2].str())};
+  return {name, -1};
 }
 
 }  // namespace
@@ -200,16 +213,8 @@ JobRunner::ItemOutcome JobRunner::execute(const WorkItem& item, const std::atomi
       }
       const bool has_above = std::any_of(facts.begin(), facts.end(), [&](const LevelFact& f) { return f.elevation_mm > top_needed; });
       if (covered && has_above) {
-        // levels created when the lesson was applied already exist: create only the missing ones
-        json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
-        std::set<std::string> existing;
-        for (const auto& l : summary.value("levels", json::array())) existing.insert(l.value("name", ""));
-        std::vector<LevelFact> missing;
-        for (const auto& f : facts)
-          if (!existing.contains(f.name)) missing.push_back(f);
-        if (missing.empty()) return {item_status::kDone, {{"summary", "the levels you gave already exist"}}};
-        clear_step(item.key);
-        std::string done = create_stated_levels(server_, missing, item.key, "as the user taught (lessons " + json(used).dump() + ")");
+        // creates the missing levels and corrects any built on an assumed elevation
+        std::string done = create_stated_levels(server_, facts, item.key, "as the user taught (lessons " + json(used).dump() + ")");
         cfg_.memory->note_used(used, {});
         return {item_status::kDone, {{"summary", done + " (from what you taught)"}}};
       }
@@ -224,14 +229,53 @@ JobRunner::ItemOutcome JobRunner::execute(const WorkItem& item, const std::atomi
     for (const auto& w : store_.items(item.job_id))
       if (!w.storey.empty() && !have.contains(w.storey) && std::find(storeys.begin(), storeys.end(), w.storey) == storeys.end()) storeys.push_back(w.storey);
     std::sort(storeys.begin(), storeys.end(), storey_less);
-    if (!storeys.empty()) {
-      std::string names;
-      for (const auto& s : storeys) names += (names.empty() ? "" : ", ") + s;
-      ask(item, std::format("The level elevation(s) for {} were not found in the drawings. Please give each elevation in mm, and the name and "
-                            "elevation of the level above the highest one.",
-                            names));
-      out.status = item_status::kUncertain;
-      out.result["missing_levels"] = storeys;
+    // the level above the highest storey is needed too (columns and walls run up to it)
+    std::vector<std::pair<std::string, double>> existing;
+    for (const auto& l : summary.value("levels", json::array())) existing.push_back({l.value("name", ""), l.value("elevation", 0.0)});
+    std::vector<std::string> all_storeys;
+    for (const auto& w : store_.items(item.job_id))
+      if (!w.storey.empty() && std::find(all_storeys.begin(), all_storeys.end(), w.storey) == all_storeys.end()) all_storeys.push_back(w.storey);
+    std::vector<LevelGuess> guesses = guess_levels(existing, all_storeys, cfg_.assumed_storey_height_mm);
+    if (!guesses.empty()) {
+      // Incomplete drawings (D14): build on an assumed elevation, ask, and carry on with the storey.
+      const double h = cfg_.assumed_storey_height_mm;
+      json levels = json::array();
+      std::string names, guess_text;
+      for (const auto& g : guesses) {
+        levels.push_back({{"name", g.name},
+                          {"elevation", g.elevation_mm},
+                          {"key", "level:" + g.name},
+                          {"confidence", 0.3},
+                          {"status", "Unverified"},
+                          {"evidence", json::array({{{"sheet_id", "assumed"},
+                                                     {"quote", std::format("not on the drawings; assumed from a typical storey height of {:.0f} mm", h)}}})}});
+        names += (names.empty() ? "" : ", ") + g.name;
+        guess_text += std::format("{}{} at {:.0f} mm", guess_text.empty() ? "" : ", ", g.name, g.elevation_mm);
+      }
+      json r = tool("create_levels", {{"step_id", item.key}, {"levels", levels}});
+      json ids = json::array();
+      for (const auto& x : r.value("structuredContent", json::object()).value("results", json::array()))
+        if (x.value("ok", false)) ids.push_back(x["element_id"]);
+      if (ids.empty()) {
+        ask(item, std::format("The level elevation(s) for {} are not in the drawings and could not be assumed ({}). Please give each elevation in mm.",
+                              names, AgentLoop::result_text(r).substr(0, 200)));
+        out.status = item_status::kUncertain;
+        out.result["missing_levels"] = storeys;
+        return out;
+      }
+      ask(item,
+          std::format("The drawings do not give the elevations of {}. So the rest could be built, I assumed {} (typical storey height "
+                      "{:.0f} mm; orange in the 3D view). Please give the real elevations in mm (e.g. \"L2 is at 4500 mm\"), or press "
+                      "Can't answer to keep the guess.",
+                      names, guess_text, h),
+          ids, guess_text);
+      // the model's failure on this item is superseded by the assumption (one question per root cause)
+      for (const auto& u : store_.uncertainties(item.job_id, "open"))
+        if (u.item_id == item.id && u.question.starts_with("The agent could not finish"))
+          store_.resolve_uncertainty(u.id, "resolved", "levels built on assumed elevations");
+      out.status = item_status::kDone;
+      out.result["summary"] = "built on assumed elevations: " + guess_text + " (question asked)";
+      out.result["assumed_levels"] = names;
     } else if (out.status == item_status::kSkipped) {
       out.status = item_status::kDone;  // the levels already existed
     }
@@ -473,6 +517,7 @@ json JobRunner::report(std::int64_t job_id) {
           {"item_counts", store_.status_counts(job_id)},
           {"elements", per_category},
           {"unverified", summary.value("unverified", 0)},
+          {"assumed", summary.value("assumed", 0)},
           {"open_questions", open},
           {"items", items}};
 }
@@ -484,7 +529,7 @@ std::string JobRunner::report_text(const json& r) {
   for (const auto& [k, v] : item_counts.items()) s += std::format(" {} {}", v.get<int>(), k);
   s += "\nModel:";
   for (const auto& [k, v] : elements.items()) s += std::format(" {} {}", v.get<int>(), k);
-  s += std::format(" ({} Unverified)\n", r.value("unverified", 0));
+  s += std::format(" ({} Unverified, {} Assumed)\n", r.value("unverified", 0), r.value("assumed", 0));
   const auto& open = r.value("open_questions", json::array());
   if (open.empty()) s += "No open questions.";
   else {
@@ -499,6 +544,65 @@ std::string JobRunner::report_text(const json& r) {
     }
   }
   return s;
+}
+
+}  // namespace mcc::agent
+
+namespace mcc::agent {
+
+std::vector<LevelGuess> guess_levels(const std::vector<std::pair<std::string, double>>& existing, const std::vector<std::string>& storeys,
+                                     double h) {
+  std::map<std::string, double> known(existing.begin(), existing.end());
+  std::vector<LevelGuess> out;
+  std::vector<std::string> todo = storeys;
+  std::sort(todo.begin(), todo.end(), storey_less);
+  auto guess = [&](const std::string& name) -> double {
+    StoreyName s = split_storey(name);
+    if (s.number >= 0) {
+      const bool below = s.prefix == "B" || s.prefix == "b";
+      // nearest known level with the same prefix and a number
+      int best_gap = 1 << 30;
+      double best = 0;
+      bool found = false;
+      for (const auto& [n, e] : known) {
+        StoreyName k = split_storey(n);
+        if (k.number < 0 || k.prefix != s.prefix) continue;
+        if (std::abs(k.number - s.number) < best_gap) {
+          best_gap = std::abs(k.number - s.number);
+          best = e + (below ? -1 : 1) * (s.number - k.number) * h;
+          found = true;
+        }
+      }
+      if (found) return best;
+      return below ? -s.number * h : (s.number - 1) * h;
+    }
+    double top = 0;
+    bool any = false;
+    for (const auto& [_, e] : known) top = any ? std::max(top, e) : e, any = true;
+    return any ? top + h : 0;
+  };
+  for (const auto& n : todo) {
+    if (known.contains(n)) continue;
+    double e = guess(n);
+    known[n] = e;
+    out.push_back({n, e});
+  }
+  // the level above the highest storey
+  double top_storey = -1e18;
+  std::string top_name;
+  for (const auto& n : todo)
+    if (known[n] > top_storey) top_storey = known[n], top_name = n;
+  if (!top_name.empty()) {
+    bool has_above = false;
+    for (const auto& [_, e] : known) has_above = has_above || e > top_storey + 1;
+    if (!has_above) {
+      StoreyName s = split_storey(top_name);
+      std::string name = s.number >= 0 && s.prefix != "B" && s.prefix != "b" ? s.prefix + std::to_string(s.number + 1) : "RF";
+      if (known.contains(name)) name += "+";
+      out.push_back({name, top_storey + h});
+    }
+  }
+  return out;
 }
 
 }  // namespace mcc::agent

@@ -42,7 +42,7 @@ json evidence_schema() {
 json item(json props, std::vector<std::string> required) {
   props["key"] = {{"type", "string"}, {"description", "stable identity within the step; re-running updates instead of duplicating"}};
   props["confidence"] = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
-  props["status"] = {{"type", "string"}, {"enum", {"Verified", "Unverified"}}};
+  props["status"] = {{"type", "string"}, {"enum", {"Verified", "Unverified", "Assumed"}}};
   props["evidence"] = evidence_schema();
   return {{"type", "object"}, {"properties", props}, {"required", required}, {"additionalProperties", false}};
 }
@@ -61,8 +61,8 @@ json batch(const char* field, json item_schema) {
 Provenance provenance_from(const json& it, double threshold) {
   Provenance p;
   p.confidence = it.value("confidence", 1.0);
-  p.status = it.value("status", std::string("Verified")) == "Unverified" ? Status::Unverified : Status::Verified;
-  if (p.confidence < threshold) p.status = Status::Unverified;
+  p.status = status_from_string(it.value("status", std::string("Verified")));
+  if (p.confidence < threshold && p.status == Status::Verified) p.status = Status::Unverified;  // Assumed stays Assumed
   if (it.contains("evidence")) p.evidence = it["evidence"].get<std::vector<Evidence>>();
   return p;
 }
@@ -354,7 +354,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
               {"properties",
                {{"element_id", {{"type", "integer"}, {"minimum", 1}}},
                 {"data", {{"type", "object"}}},
-                {"status", {{"type", "string"}, {"enum", {"Verified", "Unverified"}}}},
+                {"status", {{"type", "string"}, {"enum", {"Verified", "Unverified", "Assumed"}}}},
                 {"confidence", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
                 {"evidence", evidence_schema()}}},
               {"required", {"element_id"}},
@@ -371,10 +371,10 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
            json data = e->data;
            if (it.contains("data")) data.merge_patch(it["data"]);
            Provenance p = e->provenance;
-           if (it.contains("status")) p.status = it["status"] == "Unverified" ? Status::Unverified : Status::Verified;
+           if (it.contains("status")) p.status = status_from_string(it["status"].get<std::string>());
            if (it.contains("confidence")) p.confidence = it["confidence"];
            if (it.contains("evidence")) p.evidence = it["evidence"].get<std::vector<Evidence>>();
-           if (p.confidence < hooks->confidence_threshold) p.status = Status::Unverified;
+           if (p.confidence < hooks->confidence_threshold && p.status == Status::Verified) p.status = Status::Unverified;
            std::string key = e->key;
            d->update(id, element_data_from_json(e->category(), data), p);
            return Upserted{id, key, "updated"};
@@ -388,7 +388,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
         {"properties",
          {{"category", {{"type", "string"}, {"enum", {"Level", "Grid", "Column", "Beam", "Slab", "Wall"}}}},
           {"level", {{"type", "string"}}},
-          {"status", {{"type", "string"}, {"enum", {"Verified", "Unverified"}}}},
+          {"status", {{"type", "string"}, {"enum", {"Verified", "Unverified", "Assumed"}}}},
           {"ids", {{"type", "array"}, {"items", {{"type", "integer"}}}}},
           {"step_id", {{"type", "string"}}},
           {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 2000}}}}},
@@ -449,16 +449,18 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                      json types = json::array();
                      for (const auto& [_, t] : d->types()) types.push_back(t);
                      std::map<std::string, std::map<std::string, int>> counts;
-                     int unverified = 0;
+                     int unverified = 0, assumed = 0;
                      for (const Element* e : d->elements()) {
                        counts[to_string(e->category())][level_of(*e)]++;
                        if (e->provenance.status == Status::Unverified) ++unverified;
+                       if (e->provenance.status == Status::Assumed) ++assumed;
                      }
                      return ToolOutput{{{"levels", levels},
                                         {"types", types},
                                         {"counts", counts},
                                         {"total", d->size()},
                                         {"unverified", unverified},
+                                        {"assumed", assumed},
                                         {"open_step", d->in_step() ? json(d->open_step_id()) : json(nullptr)}}};
                    }});
 

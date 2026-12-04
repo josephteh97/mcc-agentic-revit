@@ -21,7 +21,11 @@ std::optional<Category> category_from_string(std::string_view s) {
   return std::nullopt;
 }
 
-const char* to_string(Status s) { return s == Status::Verified ? "Verified" : "Unverified"; }
+const char* to_string(Status s) { return s == Status::Verified ? "Verified" : s == Status::Unverified ? "Unverified" : "Assumed"; }
+
+Status status_from_string(const std::string& s) {
+  return s == "Unverified" ? Status::Unverified : s == "Assumed" ? Status::Assumed : Status::Verified;
+}
 
 Category Element::category() const {
   return static_cast<Category>(data.index());

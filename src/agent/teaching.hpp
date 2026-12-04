@@ -100,6 +100,13 @@ struct LevelFact {
   double elevation_mm = 0;
 };
 std::vector<LevelFact> extract_levels(const std::string& text);
+
+// Incomplete drawings (D14). A short answer that says the user cannot answer ("I don't know", "not
+// available", "can't tell", "no info"...).
+bool is_cannot_answer(const std::string& answer);
+// The user cannot answer a question: its elements keep their best guess with status Assumed (one step
+// `step`). Returns how many elements were marked. Resolving the ledger entry is the caller's job.
+int mark_assumed(mcp::McpServer& server, const nlohmann::json& element_ids, const std::string& step);
 // Creates the stated levels (Verified, evidence = the user's words) in step `step`. Returns a description.
 std::string create_stated_levels(mcp::McpServer& server, const std::vector<LevelFact>& facts, const std::string& step, const std::string& quote);
 

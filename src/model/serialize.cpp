@@ -86,7 +86,7 @@ void from_json(const json& j, Provenance& p) {
   p.step_id = j.value("step_id", std::string{});
   p.evidence = j.value("evidence", std::vector<Evidence>{});
   p.confidence = j.value("confidence", 1.0);
-  p.status = j.value("status", std::string("Verified")) == "Unverified" ? Status::Unverified : Status::Verified;
+  p.status = status_from_string(j.value("status", std::string("Verified")));
 }
 
 void to_json(json& j, const ElementData& d) {

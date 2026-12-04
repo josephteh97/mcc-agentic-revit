@@ -28,7 +28,20 @@ struct RunnerConfig {
   std::string project_name;
   std::vector<std::string> lessons;  // injected into every system prompt (learn-and-do)
   MemoryStore* memory = nullptr;     // lessons + dictionary entries relevant to each item are added too
+  // Incomplete drawings (design D14): a level the drawings do not give is built at this storey height
+  // (Unverified, with a question) so the rest of the storey can still be built.
+  double assumed_storey_height_mm = 4000;
 };
+
+struct LevelGuess {
+  std::string name;
+  double elevation_mm = 0;
+};
+// Elevations for the missing storeys (and the level above the highest storey, if none exists), guessed
+// from the existing levels and a typical storey height: L<n> is spaced from a known L<m>, else (n-1) x h;
+// B<n> is -n x h; other names stack above the highest level. Exposed for tests.
+std::vector<LevelGuess> guess_levels(const std::vector<std::pair<std::string, double>>& existing,
+                                     const std::vector<std::string>& storeys, double storey_height_mm);
 
 struct RunnerHooks {
   std::function<void(const std::string&)> log;

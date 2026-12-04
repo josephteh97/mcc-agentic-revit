@@ -22,8 +22,11 @@ enum class Category { Level, Grid, Column, Beam, Slab, Wall };
 const char* to_string(Category c);
 std::optional<Category> category_from_string(std::string_view s);
 
-enum class Status { Verified, Unverified };
+// Verified: from the drawings or the user. Unverified: a guess waiting for the user's answer.
+// Assumed: a guess kept because the user could not confirm it (incomplete drawings, design D14).
+enum class Status { Verified, Unverified, Assumed };
 const char* to_string(Status s);
+Status status_from_string(const std::string& s);  // unknown text = Verified
 
 enum class ProfileKind { Rectangle, Circle, Thickness };
 
