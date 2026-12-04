@@ -15,7 +15,9 @@ struct Image {
 
 std::string encode_png(const Image& img);
 bool write_png(const std::filesystem::path& path, const Image& img);
-std::optional<Image> decode_png(std::string_view bytes);
+std::optional<Image> decode_png(std::string_view bytes);  // also decodes JPEG
+// PNG or JPEG (checked by signature); nullopt for anything else.
+std::optional<Image> decode_image(std::string_view bytes);
 
 // 64-bit perceptual hash for drawing crops. The crop is first trimmed to the bounding box of its ink
 // (dark pixels), so the same symbol hashes alike however loosely it was cropped and at any DPI; then a

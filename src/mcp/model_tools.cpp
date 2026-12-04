@@ -34,7 +34,8 @@ json evidence_schema() {
              {{"sheet_id", {{"type", "string"}}},
               {"quote", {{"type", "string"}, {"description", "figured text the value came from"}}},
               {"bbox", {{"type", "array"}, {"items", num()}, {"minItems", 4}, {"maxItems", 4}}},
-              {"memory_ids", {{"type", "array"}, {"items", {{"type", "string"}}}}}}}}}};
+              {"memory_ids", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+              {"attachment_id", {{"type", "integer"}, {"minimum", 0}}}}}}}};
 }
 // Adds key + provenance properties to an item schema.
 json item(json props, std::vector<std::string> required) {

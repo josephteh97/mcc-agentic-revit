@@ -11,6 +11,7 @@
 #include "agent/probe.hpp"
 #include "app/version.hpp"
 #include "core/config.hpp"
+#include "core/utf8.hpp"
 #include "ui/studio_app.hpp"
 
 int main(int argc, char** argv) {
@@ -40,6 +41,18 @@ int main(int argc, char** argv) {
     else if (a == "--memory-dir") opts.memory_dir = std::filesystem::path(next());
     else if (a == "--save-as") opts.save_as = std::filesystem::path(next());
     else if (a == "--export-rvt") opts.export_rvt = std::filesystem::path(next());
+    // TEST ONLY: attach an image (or "capture" = the 3D view), mark x0,y0,x1,y1 (pixels, or fractions <= 1), send, Apply.
+    else if (a == "--attach-image") { std::string v = next(); opts.attach_image = v == "capture" ? v : mcc::core::to_utf8(std::filesystem::path(v)); }
+    else if (a == "--attach-mark") {
+      std::array<float, 4> m{};
+      if (std::sscanf(next().c_str(), "%f,%f,%f,%f", &m[0], &m[1], &m[2], &m[3]) != 4) {
+        spdlog::error("--attach-mark expects x0,y0,x1,y1");
+        return 64;
+      }
+      opts.attach_mark = m;
+    }
+    else if (a == "--attach-message") opts.attach_message = next();
+    else if (a == "--apply-edit") opts.apply_edit = true;  // test only: presses Apply (and Yes) unattended
     else if (a == "--snapshot") { opts.snapshot.emplace(); opts.snapshot->output = next(); }
     else if (a == "--level") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->level = next(); }
     else if (a == "--plan") { if (!opts.snapshot) opts.snapshot.emplace(); opts.snapshot->plan = true; }

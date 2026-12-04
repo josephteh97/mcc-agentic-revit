@@ -121,6 +121,10 @@ void StudioApp::post_chat_async(const std::string& role, const std::string& text
 }
 
 void StudioApp::send_chat(const std::string& text) {
+  if (!composing_.empty()) {  // a screenshot is attached: the screenshot-guided edit path
+    send_screenshot_message(text);
+    return;
+  }
   if (text.find_first_not_of(" \t\r\n") == std::string::npos) return;
   post_chat("you", text);
   if (agent_busy_) {
@@ -434,11 +438,41 @@ void StudioApp::draw_chat() {
   ImGui::Separator();
 
   const float input_h = ImGui::GetTextLineHeightWithSpacing() * 3.5f;
-  ImGui::BeginChild("##chatlog", ImVec2(0, -input_h), ImGuiChildFlags_None);
+  const float bar_h = composing_.empty() ? ImGui::GetFrameHeightWithSpacing() : 56 + ImGui::GetFrameHeightWithSpacing() + 12;
+  ImGui::BeginChild("##chatlog", ImVec2(0, -(input_h + bar_h)), ImGuiChildFlags_None);
   for (std::size_t i = 0; i < chat_.size(); ++i) {
     const auto& m = chat_[i];
     if (m.role == "tool") {
       ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.6f, 1), "  > %s", m.text.c_str());
+      continue;
+    }
+    if (m.role == "edit" || m.role == "identify") {
+      // screenshot-guided edit: nothing changes until Apply; only the newest card of its kind has buttons
+      const bool edit = m.role == "edit";
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, edit ? ImVec4(0.30f, 0.20f, 0.12f, 1) : ImVec4(0.28f, 0.14f, 0.26f, 1));
+      ImGui::BeginChild(ImGui::GetID((void*)(std::intptr_t)i), ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders);
+      ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.55f, 1), edit ? "agent - proposed edit (nothing changes until you press Apply)" : "agent - is this what you meant?");
+      ImGui::PushTextWrapPos(0);
+      ImGui::TextUnformatted(m.text.c_str());
+      ImGui::PopTextWrapPos();
+      bool is_latest = true;
+      for (std::size_t k = i + 1; k < chat_.size(); ++k) is_latest = is_latest && chat_[k].role != m.role;
+      if (is_latest && (edit ? pending_edit_.has_value() : pending_identify_.has_value())) {
+        ImGui::BeginDisabled(agent_busy_);
+        if (edit) {
+          if (ImGui::Button("Apply")) apply_pending_edit();
+          ImGui::SameLine();
+          if (ImGui::Button("Cancel")) cancel_pending_edit();
+        } else {
+          if (ImGui::Button("Yes")) confirm_identified(true);
+          ImGui::SameLine();
+          if (ImGui::Button("No")) confirm_identified(false);
+        }
+        ImGui::EndDisabled();
+      }
+      ImGui::EndChild();
+      ImGui::PopStyleColor();
+      ImGui::Spacing();
       continue;
     }
     if (m.role == "proposal") {
@@ -477,6 +511,17 @@ void StudioApp::draw_chat() {
     ImGui::PushTextWrapPos(0);
     ImGui::TextUnformatted(m.text.c_str());
     ImGui::PopTextWrapPos();
+    if (m.role == "you") {  // [screenshot #N] -> a button that opens it
+      for (std::size_t at = m.text.find("[screenshot #"); at != std::string::npos; at = m.text.find("[screenshot #", at + 1)) {
+        long long id = std::atoll(m.text.c_str() + at + 13);
+        if (id <= 0) continue;
+        ImGui::PushID(int(i * 16 + at));
+        if (ImGui::SmallButton(std::format("Open screenshot #{}", id).c_str())) view_attachment(id);
+        ImGui::PopID();
+        ImGui::SameLine();
+      }
+      ImGui::NewLine();
+    }
     ImGui::Spacing();
   }
   if (chat_scroll_) {
@@ -485,8 +530,10 @@ void StudioApp::draw_chat() {
   }
   ImGui::EndChild();
 
+  draw_attachments_bar();
   bool send = ImGui::InputTextMultiline("##ask", chat_input_, sizeof chat_input_, ImVec2(-70, input_h - 8),
                                         ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine);
+  if (ImGui::IsItemActive() && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) paste_image();
   ImGui::SameLine();
   send = ImGui::Button("Send", ImVec2(60, input_h - 8)) || send;
   if (send) {

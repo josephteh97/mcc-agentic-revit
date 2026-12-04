@@ -63,6 +63,7 @@ std::string evidence_text(const Provenance& p) {
     if (!e.quote.empty()) out += ": \"" + e.quote + "\"";
     if (e.bbox) out += std::format(" @[{:.0f},{:.0f},{:.0f},{:.0f}]", (*e.bbox)[0], (*e.bbox)[1], (*e.bbox)[2], (*e.bbox)[3]);
     for (const auto& m : e.memory_ids) out += " mem:" + m;
+    if (e.attachment_id) out += std::format(" screenshot:{}", e.attachment_id);
   }
   return out;
 }

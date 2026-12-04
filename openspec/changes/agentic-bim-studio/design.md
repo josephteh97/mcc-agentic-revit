@@ -126,6 +126,13 @@ After a build, the user can show the agent what to change instead of describing 
 - *Why the id buffer:* resolving "these columns" from pixels with a VLM is unreliable (the 4B model misreads coordinates); a picking buffer is exact and cheap. The VLM is used only where there are no ids.
 - *Alternative:* asking the user to click elements in the 3D view. Still supported (selection is included with the message), but a screenshot is how users already report problems, and it also works for screenshots taken outside the app.
 
+### D13. View cube
+A Revit-style view cube sits in the 3D viewport's top-right corner, so checking the generated model from every side is one click, as users expect from Revit.
+- **Drawing.** The cube is drawn as an ImGui overlay, rotated with the camera's view matrix and labelled Top/Bottom/Front/Back/Left/Right. A compass ring (N/E/S/W, with north along +Y of the model) sits under it. The face, edge or corner under the mouse is highlighted.
+- **Interaction.** Clicking a face, edge or corner (26 views) turns the camera to that direction (yaw/pitch eased over about 0.3 s), keeping the target and refitting the distance. Dragging the cube orbits. A Home button returns to the default 3D view and fit. Top is the plan view.
+- **Agent.** The same named views (`front`, `top`, `front-right`, `top-front-left`, ...) are accepted by `snapshot_view`, so the agent's self-check and the user's check look at the model the same way.
+- *Alternative:* only the orbit mouse controls. Rejected: they are hard to use for straight elevations, and users coming from Revit expect the cube.
+
 ## Risks / Trade-offs
 
 - **[27B SEA-LION on a 4 GB GPU mostly runs on CPU, so turns are slow, and Revit + the model together strain 32 GB RAM]**

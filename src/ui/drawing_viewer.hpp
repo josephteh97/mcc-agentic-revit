@@ -5,6 +5,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "drawing/drawing_set.hpp"
@@ -25,6 +26,8 @@ class DrawingViewer {
   // Shows a sheet, optionally framing and highlighting a region (evidence).
   void show(const std::string& sheet_id, std::optional<drawing::Rect> highlight = std::nullopt);
   const std::string& current() const { return sheet_; }
+  // The sheet and region (sheet points) shown when the user pressed "Capture view"; taken once.
+  std::optional<std::pair<std::string, drawing::Rect>> take_capture() { return std::exchange(capture_, std::nullopt); }
 
  private:
   struct Tex {
@@ -50,6 +53,8 @@ class DrawingViewer {
   char search_[128] = "";
   std::vector<drawing::TextHit> hits_;
   bool show_grids_ = true;
+  bool capture_wanted_ = false;
+  std::optional<std::pair<std::string, drawing::Rect>> capture_;
   bool selecting_ = false;
   double sel_x0_ = 0, sel_y0_ = 0;  // selection start, sheet points
   std::string error_;

@@ -1,8 +1,8 @@
 # MCC BIM Studio — progress note
 
-Snapshot: 2026-12-04, after task group 10. Read this before continuing.
+Snapshot: 2026-12-04, after task group 12. Read this before continuing.
 The plan of record is the OpenSpec change `openspec/changes/agentic-bim-studio/`
-(proposal, design D1–D12, specs, `tasks.md`). Progress: **65 / 80 tasks** (`openspec list`).
+(proposal, design D1–D13, specs, `tasks.md`). Progress: **73 / 81 tasks** (`openspec list`).
 
 ## What this is
 
@@ -26,11 +26,12 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 7 | VLM client, capability probe, JSON fallback, prompts | done |
 | 8 | Agent loop, ingest, planner, continuous job runner, chat Q&A, progress/uncertainty panels | done |
 | 9 | Learn-and-do: memory store, teaching summaries (confirm before save), visual dictionary, Memory panel | done |
-| 10 | RVT conversion: C# Revit 2023 add-in (pipe + ExternalEvent, IFC open, SaveAs, category counts), `export_rvt` tool + File menu + `--export-rvt`, single-Revit-2023 guard, Generic-Model flag → uncertainty, `addin/build_and_deploy.ps1` | done (built and tested against a fake host; **not installed in Revit yet: needs the user's OK**) |
-| **12** | **Screenshot-guided edits (next; spec'd in design D12 + `specs/screenshot-guided-edits`)** | not started |
+| 10 | RVT conversion: C# Revit 2023 add-in (pipe + ExternalEvent, IFC open, SaveAs, category counts), `export_rvt` tool + File menu + `--export-rvt`, single-Revit-2023 guard, Generic-Model flag → uncertainty, `addin/build_and_deploy.ps1` | done; installed, live round trip passed |
+| 12 | Screenshot-guided edits (design D12, `specs/screenshot-guided-edits`) | done (external-screenshot path not yet run against a real model) |
+| 3.5 | **View cube** in the 3D viewport (design D13, added 2026-12-04 at the user's request) | not started |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **99 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+Tests: **111 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
 needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
@@ -52,7 +53,9 @@ Useful app options (`src/app/main.cpp`):
 `--probe [--model X]`, `--model X`, `--no-agent`, `--memory-dir DIR`, `--pipe NAME`,
 `--snapshot out.png [--plan --level L2 --size WxH]`, `--ui-capture out.png` (saves the window once idle, then exits),
 `--confirm-teaching` (**test only**: confirms a teaching proposal without the user),
-`--export-rvt out.rvt` (IFC + RVT through Revit 2023 once started).
+`--export-rvt out.rvt` (IFC + RVT through Revit 2023 once started),
+`--attach-image PATH|capture --attach-mark x0,y0,x1,y1 --attach-message "..." --apply-edit` (**test only**: a screenshot
+edit without the user; mark in image pixels, or fractions when all values are <= 1).
 
 ## Layout
 
@@ -60,7 +63,8 @@ Useful app options (`src/app/main.cpp`):
 `src/drawing` PDFium, images/hash, grid bridge · `src/export` STEP/IFC4, RVT client (Revit guard, pipe, category check) ·
 `src/mcp/rvt_tools` `export_rvt` · `src/agent` VLM client, probe,
 tool caller, prompts, agent loop, ingest, planner, job store/runner/tools, memory store/tools, teaching ·
-`src/ui` app, renderer, camera, drawing viewer, agent panels, memory panel · `src/core` config, process, utf8 ·
+`src/ui` app, renderer, camera, drawing viewer, agent panels, memory panel, screenshot panel, clipboard ·
+`src/agent/screenshot_edit` attachments, marks, edit proposals, apply, lessons · `src/core` config, process, utf8 ·
 `tools/mcp-stdio-shim` · `tests/` · `scripts/` · `config/studio.json` · `addin/MccRvtConverter/` (C# net48 Revit add-in) ·
 `addin/FakeRevitHost/` (serves the same pipe protocol without Revit, for tests) · `addin/build_and_deploy.ps1`.
 
@@ -130,6 +134,25 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
 - Still pending (needs the user's OK): `-DisableStaleRevitService` (task 0.4): the stale `RevitService.addin` shows a
   load-error dialog at every Revit start, and while any dialog is open Revit won't run the add-in's work (requests wait).
 
-## Next: group 12 — screenshot-guided edits
+## Group 12 — screenshot-guided edits (done; how it works)
 
-See design D12 and `specs/screenshot-guided-edits/spec.md`; tasks 12.1–12.8. Then group 11 (end-to-end validation).
+- Attach: **Capture view** on the 3D view (colour image + an offscreen element-id buffer + camera) or on the Drawings
+  panel (sheet + region); **Ctrl+V** / Paste image (CF_DIBV5/CF_DIB); drop a PNG/JPG on the window (PDFs dropped are
+  added as drawings). Thumbnails sit above the chat input; click one to mark it (rectangle or freehand ring).
+- Resolve: 3D captures use the id buffer (exact; an element needs >= 4 marked pixels). For a size edit, slabs/walls under
+  the mark are ignored; columns and beams marked together are ambiguous and go to the model. Drawing captures go the
+  question/teaching path with a `region_tag`. External screenshots: the VLM compares them with a model render and the
+  element table, the candidates are highlighted pink, and the user answers Yes/No.
+- Propose: "make these NNNxNNN" and "delete these" are rule-based (no model); anything else asks the VLM for an edit
+  list, which is checked against the marked elements, known fields and types. The card shows before -> after.
+- Apply: one step `edit-<attachment id>` through the MCP tools (one Undo); edited elements become Verified with
+  evidence `user-screenshot` + the quote + `attachment_id` (Properties shows "Open screenshot"). Screenshots are kept in
+  the project's `attachments` table. When every element of a type is corrected, a lesson is offered (confirm to save).
+- Live check (2026-12-04): demo storey, capture, mark the front-right column, "make these 900x900", Apply -> exactly
+  `col-D1` changed to a new type `C1 900x900`, step `edit-1`, and the screenshot was stored in the project.
+
+## Next
+
+- Task 3.5: the view cube (design D13; the user asked for it to turn the model around and check it).
+- Group 11: end-to-end validation (CR301 eval set, SEA-LION run, 11.5 on a real model).
+- Task 0.4 still needs the user's OK.

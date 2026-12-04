@@ -17,6 +17,7 @@
 #include "agent/memory_tools.hpp"
 #include "agent/teaching.hpp"
 #include "agent/probe.hpp"
+#include "agent/screenshot_edit.hpp"
 #include "agent/vlm_client.hpp"
 #include "core/config.hpp"
 #include "mcp/drawing_tools.hpp"
@@ -60,6 +61,12 @@ class StudioApp {
     std::optional<std::filesystem::path> memory_dir;  // memory store folder instead of config paths.memory_dir
     std::optional<std::filesystem::path> save_as;  // project path for the session (created if missing)
     std::optional<std::filesystem::path> export_rvt;  // convert to this .rvt through Revit 2023 once started
+    // TEST ONLY: on start, attach this image (PNG/JPG) or "capture" (the 3D view) with one rectangle mark
+    // (x0,y0,x1,y1 in image pixels, optional) and send the message; --apply-edit presses Apply.
+    std::optional<std::string> attach_image;
+    std::optional<std::array<float, 4>> attach_mark;
+    std::optional<std::string> attach_message;
+    bool apply_edit = false;
   };
 
   int run(const Options& opts);
@@ -189,6 +196,52 @@ class StudioApp {
   std::vector<agent::Lesson> lessons_cache_;
   std::vector<agent::DictEntry> entries_cache_;
   std::vector<agent::TeachingSummary> summaries_cache_;
+
+  // screenshot-guided edits (screenshot_panel.cpp)
+  struct Composing {
+    agent::Attachment a;
+    unsigned tex = 0;  // thumbnail texture
+  };
+  std::vector<Composing> composing_;  // attached to the message being written
+  int marking_ = -1;                  // composing_ index open in the mark editor
+  int mark_tool_ = 0;                 // 0 rectangle, 1 freehand ring
+  std::vector<std::array<float, 2>> mark_points_;  // the mark being drawn (image pixels)
+  bool capture_3d_wanted_ = false;
+  std::vector<std::string> dropped_;  // files dropped on the window (UTF-8), handled next frame
+  std::map<std::int64_t, agent::Attachment> attachments_;  // sent screenshots; saved with the project
+  std::int64_t next_attachment_id_ = 1;
+  std::optional<agent::EditProposal> pending_edit_;  // waiting for Apply / Cancel (UI thread)
+  std::int64_t pending_edit_attachment_ = 0;
+  struct Identify {
+    agent::Attachment a;
+    std::vector<model::ElementId> ids;
+  };
+  std::optional<Identify> pending_identify_;  // external screenshot: "is this what you meant?"
+  std::int64_t viewing_attachment_ = 0;
+  unsigned viewing_tex_ = 0;
+  bool auto_apply_ = false;  // TEST ONLY (--apply-edit): presses Apply on the first edit proposal (and Yes)
+  std::optional<std::string> attach_on_start_;           // TEST ONLY: image path or "capture"
+  std::optional<std::array<float, 4>> attach_mark_on_start_;
+  std::string attach_message_on_start_;
+  bool attach_requested_ = false;
+  void attach_test_step();
+
+  void capture_3d(int w, int h);
+  void capture_drawing();
+  void attach(agent::Attachment a);
+  void handle_drops();
+  void paste_image();
+  void draw_attachments_bar();
+  void draw_mark_editor();
+  void draw_attachment_viewer();
+  void view_attachment(std::int64_t id);
+  void send_screenshot_message(const std::string& text);
+  void draft_edit(agent::Attachment a, std::vector<model::ElementId> ids, const std::string& text);
+  void confirm_identified(bool yes);
+  void apply_pending_edit();
+  void cancel_pending_edit();
+  void release_attachment_textures();
+  std::int64_t store_attachment(agent::Attachment& a);  // assigns the id, keeps it, writes it if the project is saved
 };
 
 }  // namespace mcc::ui

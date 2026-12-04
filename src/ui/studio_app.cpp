@@ -30,6 +30,8 @@
 #include "model/project_file.hpp"
 #include "model/serialize.hpp"
 
+#include <SQLiteCpp/Database.h>
+
 namespace mcc::ui {
 
 namespace fs = std::filesystem;
@@ -116,6 +118,11 @@ bool StudioApp::init_window(bool visible) {
     ImGui::StyleColorsDark();
     ImGui_ImplGlfw_InitForOpenGL(window_, true);
     ImGui_ImplOpenGL3_Init("#version 330 core");
+    glfwSetWindowUserPointer(window_, this);
+    glfwSetDropCallback(window_, [](GLFWwindow* w, int n, const char** paths) {
+      auto* app = static_cast<StudioApp*>(glfwGetWindowUserPointer(w));
+      for (int i = 0; i < n; ++i) app->dropped_.emplace_back(paths[i]);  // GLFW gives UTF-8
+    });
   }
   return true;
 }
@@ -137,6 +144,7 @@ void StudioApp::shutdown() {
   if (probe_thread_.joinable()) probe_thread_.join();  // bounded by the VLM timeout
   viewer_.release();
   release_memory_thumbs();
+  release_attachment_textures();
   if (ImGui::GetCurrentContext()) {
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -205,6 +213,10 @@ int StudioApp::run(const Options& opts) {
     ask_on_start_ = opts.ask;
     auto_confirm_ = opts.confirm_teaching;
     resume_on_start_ = opts.resume;
+    attach_on_start_ = opts.attach_image;
+    attach_mark_on_start_ = opts.attach_mark;
+    attach_message_on_start_ = opts.attach_message.value_or("");
+    auto_apply_ = opts.apply_edit;
     if (opts.detect_grids && !drawings_.sheets.sheets().empty()) detect_grids_async(drawings_.sheets.sheets().front().id);
     if (opts.export_rvt) export_rvt_async(*opts.export_rvt);
     while (!glfwWindowShouldClose(window_)) frame();
@@ -474,6 +486,13 @@ void StudioApp::new_project() {
   open_job_store();
   chat_.clear();
   qa_history_.clear();
+  release_attachment_textures();
+  composing_.clear();
+  attachments_.clear();
+  next_attachment_id_ = 1;
+  pending_edit_.reset();
+  pending_identify_.reset();
+  viewing_attachment_ = 0;
   dirty_ = false;
   fit_pending_ = true;
   render_opts_ = {};
@@ -485,9 +504,12 @@ void StudioApp::open_project(const fs::path& p) {
   model::Document d;
   std::vector<fs::path> drawing_files;
   nlohmann::json sheet_info = nlohmann::json::object();
+  std::int64_t max_att = 0;
   {
     model::ProjectFile pf(p);
     pf.load(d);
+    agent::ensure_attachment_table(pf.db());
+    max_att = agent::max_attachment_id(pf.db());
     SQLite::Statement q(pf.db(), "SELECT key, value FROM meta WHERE key IN ('drawings', 'sheet_info')");
     while (q.executeStep()) {
       nlohmann::json v = nlohmann::json::parse(q.getColumn(1).getString(), nullptr, false);
@@ -512,6 +534,13 @@ void StudioApp::open_project(const fs::path& p) {
   render_opts_ = {};
   chat_.clear();
   qa_history_.clear();
+  release_attachment_textures();
+  composing_.clear();
+  attachments_.clear();
+  next_attachment_id_ = max_att + 1;
+  pending_edit_.reset();
+  pending_identify_.reset();
+  viewing_attachment_ = 0;
   log(std::format("Opened {} ({} elements)", p.string(), doc_.size()));
   open_job_store();
 }
@@ -533,6 +562,8 @@ void StudioApp::save_project(const fs::path& p) {
                                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     up2.bind(1, info.dump());
     up2.exec();
+    agent::ensure_attachment_table(pf.db());
+    for (const auto& [id, a] : attachments_) agent::save_attachment(pf.db(), a);
   }
   const bool moved = !path_ || *path_ != p;
   path_ = p;
@@ -562,6 +593,17 @@ void StudioApp::frame() {
     confirm_proposal();
   }
   const bool waiting_for_proposal = auto_confirm_ && ask_on_start_.has_value();
+  attach_test_step();
+  if (auto_apply_ && !agent_busy_ && pending_identify_) {  // test-only switch
+    log("TEST: answering Yes to 'is this what you meant?' unattended (--apply-edit)");
+    confirm_identified(true);
+  }
+  if (auto_apply_ && !agent_busy_ && pending_edit_) {  // test-only switch
+    auto_apply_ = false;
+    log("TEST: pressing Apply on the edit proposal unattended (--apply-edit)");
+    apply_pending_edit();
+  }
+  handle_drops();
   if (resume_on_start_ && !probing_ && capabilities_ && !agent_busy_ && !ask_on_start_ && !waiting_for_proposal &&
       !(auto_confirm_ && pending_proposal_)) {
     resume_on_start_ = false;
@@ -616,6 +658,9 @@ void StudioApp::frame() {
   draw_uncertainties();
   draw_memory();
   draw_log();
+  capture_drawing();
+  draw_mark_editor();
+  draw_attachment_viewer();
 
   ImGui::Render();
   int w, h;
@@ -627,7 +672,7 @@ void StudioApp::frame() {
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   ++frame_count_;
   if (ui_capture_ && frame_count_ > 90 && !detecting_ && !rvt_busy_ && !probing_ && !agent_busy_ && !build_on_start_ && !ask_on_start_ &&
-      !resume_on_start_ && !(auto_confirm_ && pending_proposal_)) {
+      !resume_on_start_ && !(auto_confirm_ && pending_proposal_) && !attach_on_start_ && !(auto_apply_ && (pending_edit_ || pending_identify_))) {
     std::vector<std::uint8_t> px(std::size_t(w) * h * 4), flipped(px.size());
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadBuffer(GL_BACK);
@@ -770,7 +815,10 @@ void StudioApp::draw_viewport() {
   ImGui::SameLine();
   if (ImGui::Button("Fit")) fit_pending_ = true;
   ImGui::SameLine();
-  ImGui::TextDisabled("orange = Unverified   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select");
+  if (ImGui::Button("Capture view")) capture_3d_wanted_ = true;
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach this view to the chat message; mark elements on it, then say what to change");
+  ImGui::SameLine();
+  ImGui::TextDisabled("orange = Unverified, pink = is this what you meant?   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select");
 
   ImVec2 avail = ImGui::GetContentRegionAvail();
   int w = std::max(int(avail.x), 1), h = std::max(int(avail.y), 1);
@@ -782,6 +830,10 @@ void StudioApp::draw_viewport() {
   viewport_target_.bind();
   renderer_.render(camera_, w, h, render_opts_);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (capture_3d_wanted_) {
+    capture_3d_wanted_ = false;
+    capture_3d(w, h);
+  }
 
   ImVec2 origin = ImGui::GetCursorScreenPos();
   ImGui::Image(ImTextureRef(ImTextureID(std::uintptr_t(viewport_target_.texture()))), ImVec2(float(w), float(h)),
@@ -849,7 +901,9 @@ void StudioApp::draw_properties() {
     ImGui::PushID(int(i));
     ImGui::BulletText("%s: \"%s\"", ev.sheet_id.c_str(), ev.quote.c_str());
     ImGui::SameLine();
-    if (ImGui::SmallButton("Show in drawing")) {
+    if (ev.attachment_id) {
+      if (ImGui::SmallButton("Open screenshot")) view_attachment(ev.attachment_id);
+    } else if (ImGui::SmallButton("Show in drawing")) {
       if (drawings_.sheets.find(ev.sheet_id)) {
         viewer_.show(ev.sheet_id, ev.bbox);
         ImGui::SetWindowFocus(kDrawings);
@@ -878,6 +932,43 @@ void StudioApp::draw_log() {
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
   }
   ImGui::End();
+}
+
+}  // namespace mcc::ui
+
+namespace mcc::ui {
+
+// TEST ONLY (--attach-image / --attach-mark / --attach-message): attach, mark, send, unattended.
+void StudioApp::attach_test_step() {
+  if (!attach_on_start_ || frame_count_ < 30 || probing_ || agent_busy_) return;
+  if (!attach_requested_) {
+    attach_requested_ = true;
+    if (*attach_on_start_ == "capture") {
+      capture_3d_wanted_ = true;  // taken while drawing the 3D view
+    } else {
+      dropped_.push_back(*attach_on_start_);
+    }
+    return;
+  }
+  if (composing_.empty()) {
+    if (frame_count_ > 120) {
+      log("TEST: nothing was attached");
+      attach_on_start_.reset();
+    }
+    return;
+  }
+  auto& a = composing_.front().a;
+  if (attach_mark_on_start_) {
+    auto m = *attach_mark_on_start_;
+    if (m[0] <= 1 && m[1] <= 1 && m[2] <= 1 && m[3] <= 1)  // fractions of the image
+      m = {m[0] * a.width, m[1] * a.height, m[2] * a.width, m[3] * a.height};
+    agent::Mark mk;
+    mk.points = {{m[0], m[1]}, {m[2], m[3]}};
+    a.marks.push_back(mk);
+  }
+  attach_on_start_.reset();
+  log("TEST: sending the screenshot message unattended");
+  send_chat(attach_message_on_start_);
 }
 
 }  // namespace mcc::ui

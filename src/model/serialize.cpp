@@ -68,11 +68,13 @@ void from_json(const json& j, ElementType& t) {
 void to_json(json& j, const Evidence& e) {
   j = {{"sheet_id", e.sheet_id}, {"quote", e.quote}, {"memory_ids", e.memory_ids}};
   if (e.bbox) j["bbox"] = *e.bbox;
+  if (e.attachment_id) j["attachment_id"] = e.attachment_id;
 }
 void from_json(const json& j, Evidence& e) {
   e.sheet_id = j.value("sheet_id", std::string{});
   e.quote = j.value("quote", std::string{});
   e.memory_ids = j.value("memory_ids", std::vector<std::string>{});
+  e.attachment_id = j.value("attachment_id", std::int64_t{0});
   if (j.contains("bbox") && !j["bbox"].is_null()) e.bbox = j["bbox"].get<std::array<double, 4>>();
   else e.bbox.reset();
 }

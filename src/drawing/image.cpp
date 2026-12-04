@@ -8,6 +8,7 @@
 #include <stb_image_write.h>
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
 #include <stb_image.h>
 
 namespace mcc::drawing {
@@ -28,6 +29,15 @@ bool write_png(const std::filesystem::path& path, const Image& img) {
   bool ok = std::fwrite(png.data(), 1, png.size(), f) == png.size();
   std::fclose(f);
   return ok;
+}
+
+std::optional<Image> decode_image(std::string_view bytes) {
+  // PNG or JPEG only: other formats are rejected even if the decoder could read them.
+  const auto b = [&](std::size_t i) { return static_cast<unsigned char>(bytes[i]); };
+  const bool png = bytes.size() > 8 && b(0) == 0x89 && b(1) == 'P' && b(2) == 'N' && b(3) == 'G';
+  const bool jpg = bytes.size() > 3 && b(0) == 0xFF && b(1) == 0xD8 && b(2) == 0xFF;
+  if (!png && !jpg) return std::nullopt;
+  return decode_png(bytes);
 }
 
 std::optional<Image> decode_png(std::string_view bytes) {

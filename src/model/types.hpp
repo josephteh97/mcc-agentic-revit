@@ -49,6 +49,7 @@ struct Evidence {
   std::optional<std::array<double, 4>> bbox;  // x0, y0, x1, y1 in sheet coordinates
   std::string quote;                           // figured text the value came from
   std::vector<std::string> memory_ids;         // memory entries consulted
+  std::int64_t attachment_id = 0;              // a user screenshot stored with the project (0 = none)
   bool operator==(const Evidence&) const = default;
 };
 

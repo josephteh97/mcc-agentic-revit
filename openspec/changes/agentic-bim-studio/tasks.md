@@ -29,6 +29,7 @@
 - [x] 3.2 3D viewport: extrusion mesh generation, orbit/pan/zoom camera, level filter, picking, Unverified styling
 - [x] 3.3 Properties panel with provenance and a link to evidence
 - [x] 3.4 Offscreen render for `snapshot_view` (PNG of plan or 3D view per level)
+- [ ] 3.5 View cube in the 3D viewport (faces, edges, corners clickable; drag to orbit; Home; compass ring; animated turn) and the same named views in `snapshot_view`
 
 ## 4. Embedded MCP
 
@@ -99,14 +100,14 @@
 
 ## 12. Screenshot-guided edits
 
-- [ ] 12.1 Chat attachments: clipboard paste (CF_DIB/CF_DIBV5), PNG/JPG drag-and-drop, thumbnails, sent as image content with the message
-- [ ] 12.2 Capture view on the 3D view (image + camera + offscreen element-id buffer) and on the Drawings panel (image + sheet id + region)
-- [ ] 12.3 Mark tools on an attachment (rectangle, freehand ring); marks sent with the image; ids under the mark resolved from the id buffer
-- [ ] 12.4 External screenshots: agent proposes the elements meant (renders + queries), highlights them in 3D, user confirms
-- [ ] 12.5 Edit proposal card (element, field, before -> after; add; delete) with Apply / Cancel; nothing changes before Apply
-- [ ] 12.6 Apply as one undoable step `edit-<n>`; Verified + evidence to the screenshot; `attachments` table in the project file; Properties can open it
-- [ ] 12.7 Offer a lesson when an edit corrects a systematic mistake (learn-and-do confirm flow)
-- [ ] 12.8 Tests: id-buffer resolution, proposal-before-change, one-step undo, evidence and attachment stored, external-screenshot confirm path (mock VLM)
+- [x] 12.1 Chat attachments: clipboard paste (CF_DIB/CF_DIBV5), PNG/JPG drag-and-drop, thumbnails, sent as image content with the message
+- [x] 12.2 Capture view on the 3D view (image + camera + offscreen element-id buffer) and on the Drawings panel (image + sheet id + region)
+- [x] 12.3 Mark tools on an attachment (rectangle, freehand ring); marks sent with the image; ids under the mark resolved from the id buffer
+- [x] 12.4 External screenshots: agent proposes the elements meant (renders + queries), highlights them in 3D, user confirms
+- [x] 12.5 Edit proposal card (element, field, before -> after; add; delete) with Apply / Cancel; nothing changes before Apply
+- [x] 12.6 Apply as one undoable step `edit-<n>`; Verified + evidence to the screenshot; `attachments` table in the project file; Properties can open it
+- [x] 12.7 Offer a lesson when an edit corrects a systematic mistake (learn-and-do confirm flow)
+- [x] 12.8 Tests: id-buffer resolution, proposal-before-change, one-step undo, evidence and attachment stored, external-screenshot confirm path (mock VLM)
 
 ## 11. End-to-end validation
 

@@ -27,8 +27,10 @@ const char* kFragment = R"(#version 330 core
 in vec3 vNormal;
 uniform vec4 uColor;
 uniform vec3 uLight;
+uniform int uFlat;
 out vec4 oColor;
 void main() {
+  if (uFlat != 0) { oColor = uColor; return; }
   float d = abs(dot(normalize(vNormal), normalize(uLight)));
   oColor = vec4(uColor.rgb * (0.40 + 0.60 * d), uColor.a);
 })";
@@ -150,6 +152,7 @@ bool Renderer::init(std::string* error) {
   u_mvp_ = glGetUniformLocation(program_, "uMVP");
   u_color_ = glGetUniformLocation(program_, "uColor");
   u_light_ = glGetUniformLocation(program_, "uLight");
+  u_flat_ = glGetUniformLocation(program_, "uFlat");
 
   glGenVertexArrays(1, &vao_);
   glGenBuffers(1, &vbo_);
@@ -229,6 +232,7 @@ void Renderer::render(const OrbitCamera& cam, int w, int h, const RenderOptions&
   glUniformMatrix4fv(u_mvp_, 1, GL_FALSE, glm::value_ptr(mvp));
   glm::vec3 light = cam.plan ? glm::vec3(0.3f, 0.5f, 1.0f) : glm::normalize(cam.eye() - cam.target) + glm::vec3(0.2f, 0.1f, 0.6f);
   glUniform3fv(u_light_, 1, glm::value_ptr(light));
+  glUniform1i(u_flat_, 0);
 
   glBindVertexArray(vao_);
   for (std::size_t i = 0; i < scene_.meshes.size(); ++i) {
@@ -236,6 +240,7 @@ void Renderer::render(const OrbitCamera& cam, int w, int h, const RenderOptions&
     if (!visible(m, opts)) continue;
     glm::vec4 c = base_color(m.category);
     if (m.status == model::Status::Unverified) c = glm::mix(c, glm::vec4(1.0f, 0.55f, 0.1f, 1), 0.7f);
+    if (opts.highlighted.contains(m.id)) c = {1.0f, 0.25f, 0.85f, 1};  // "is this what you meant?"
     if (m.id == opts.selected) c = {0.2f, 0.85f, 1.0f, 1};
     glUniform4fv(u_color_, 1, glm::value_ptr(c));
     // Slab tops coincide with beam tops at the level; push slabs back so beams win the depth test.
@@ -257,6 +262,52 @@ void Renderer::render(const OrbitCamera& cam, int w, int h, const RenderOptions&
     glDrawArrays(GL_LINES, 0, GLsizei(line_vertex_count_));
   }
   glBindVertexArray(0);
+}
+
+std::vector<std::uint32_t> Renderer::render_ids(const OrbitCamera& cam, int w, int h, const RenderOptions& opts) const {
+  // Same camera and depth test as render(), each element in a flat colour that encodes its id
+  // (24 bits in RGB); background and grid lines are 0. Read back from the bound framebuffer.
+  glViewport(0, 0, w, h);
+  glClearColor(0, 0, 0, 1);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  glEnable(GL_DEPTH_TEST);
+  glDisable(GL_CULL_FACE);
+  glDisable(GL_BLEND);
+  glm::mat4 mvp = cam.projection(float(w) / float(std::max(h, 1))) * cam.view();
+  glUseProgram(program_);
+  glUniformMatrix4fv(u_mvp_, 1, GL_FALSE, glm::value_ptr(mvp));
+  glUniform1i(u_flat_, 1);
+  glBindVertexArray(vao_);
+  for (std::size_t i = 0; i < scene_.meshes.size(); ++i) {
+    const auto& m = scene_.meshes[i];
+    if (!visible(m, opts)) continue;
+    const auto id = std::uint32_t(m.id);
+    glm::vec4 c{float(id & 0xFF) / 255.f, float((id >> 8) & 0xFF) / 255.f, float((id >> 16) & 0xFF) / 255.f, 1};
+    glUniform4fv(u_color_, 1, glm::value_ptr(c));
+    const bool offset = m.category == Category::Slab;
+    if (offset) {
+      glEnable(GL_POLYGON_OFFSET_FILL);
+      glPolygonOffset(2.0f, 2.0f);
+    }
+    const auto& r = ranges_[i];
+    glDrawElementsBaseVertex(GL_TRIANGLES, GLsizei(r.count), GL_UNSIGNED_INT,
+                             (void*)(std::uintptr_t(r.first_index) * sizeof(std::uint32_t)), r.base_vertex);
+    if (offset) glDisable(GL_POLYGON_OFFSET_FILL);
+  }
+  glBindVertexArray(0);
+  glUniform1i(u_flat_, 0);
+  glEnable(GL_BLEND);
+
+  std::vector<std::uint8_t> px(std::size_t(w) * h * 4);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+  std::vector<std::uint32_t> ids(std::size_t(w) * h);
+  for (int y = 0; y < h; ++y)  // GL rows are bottom-up; ids are top row first like the colour image
+    for (int x = 0; x < w; ++x) {
+      const auto* p = &px[(std::size_t(h - 1 - y) * w + x) * 4];
+      ids[std::size_t(y) * w + x] = std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8) | (std::uint32_t(p[2]) << 16);
+    }
+  return ids;
 }
 
 std::optional<model::ElementId> Renderer::pick(const Ray& ray, const RenderOptions& opts) const {

@@ -92,6 +92,9 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
     hits_ = search_[0] ? ctx.sheets.search(search_, false, false, sheet_, 500) : std::vector<drawing::TextHit>{};
   }
   ImGui::SameLine();
+  if (ImGui::Button("Capture view")) capture_wanted_ = true;
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach what is shown here to the chat message (mark it, then say what to change)");
+  ImGui::SameLine();
   ImGui::TextDisabled("%zu hits  %s%s", hits_.size(), s.raster ? "| raster sheet (no text layer)  " : "",
                       ctx.grids.contains(sheet_) ? std::format("| grid {}V x {}H", std::count_if(ctx.grids.at(sheet_).lines.begin(), ctx.grids.at(sheet_).lines.end(), [](auto& l) { return l.axis == 'V'; }),
                                                                std::count_if(ctx.grids.at(sheet_).lines.begin(), ctx.grids.at(sheet_).lines.end(), [](auto& l) { return l.axis == 'H'; })).c_str()
@@ -124,6 +127,11 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
     frame_highlight_ = false;
     auto_fit_ = false;
     detail_.free();
+  }
+
+  if (capture_wanted_) {
+    capture_wanted_ = false;
+    capture_ = std::make_pair(sheet_, drawing::Rect{pan_x_, pan_y_, pan_x_ + size.x / zoom_, pan_y_ + size.y / zoom_});
   }
 
   const auto now = std::chrono::steady_clock::now();
