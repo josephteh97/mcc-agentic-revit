@@ -19,3 +19,4 @@ vendor/.venv-grid/
 vendor/grid-detector/
 imgui.ini
 data/test-plan/
+vendor/.venv-tools/

@@ -22,6 +22,7 @@
 
 #include "app/version.hpp"
 #include "core/utf8.hpp"
+#include "export/ifc_export.hpp"
 #include "mcp/drawing_tools.hpp"
 #include "mcp/model_tools.hpp"
 #include "model/demo.hpp"
@@ -246,6 +247,11 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
   mcp_ = std::make_unique<mcp::McpServer>("mcc-bim-studio", std::string(version()), &dispatcher_);
   mcp::ModelToolHooks hooks;
   hooks.on_change = [this] { dirty_ = true; };
+  hooks.project_name = [this] { return path_ ? core::to_utf8(path_->stem()) : std::string("MCC BIM Studio project"); };
+  hooks.default_ifc_path = [this] {
+    if (path_) return fs::path(*path_).replace_extension(".ifc");
+    return config_.root / "data" / "exports" / "model.ifc";
+  };
   hooks.snapshot_png = [this](const mcp::SnapshotParams& p, std::string* err) {
     SnapshotRequest r;
     r.level = p.level;
@@ -465,6 +471,27 @@ void StudioApp::draw_menu() {
     if (ImGui::MenuItem("Save As...")) guarded([&] { if (auto p = file_dialog(true)) save_project(*p); });
     ImGui::Separator();
     if (ImGui::MenuItem("Add drawings...")) guarded([&] { add_drawings(pdf_dialog()); });
+    if (ImGui::MenuItem("Export IFC...", nullptr, false, !doc_.in_step())) guarded([&] {
+      wchar_t buf[MAX_PATH] = L"";
+      std::wstring def = path_ ? fs::path(*path_).replace_extension(".ifc").filename().wstring() : L"model.ifc";
+      wcsncpy_s(buf, def.c_str(), _TRUNCATE);
+      OPENFILENAMEW ofn{};
+      ofn.lStructSize = sizeof ofn;
+      ofn.lpstrFilter = L"IFC4 (*.ifc)\0*.ifc\0";
+      ofn.lpstrFile = buf;
+      ofn.nMaxFile = MAX_PATH;
+      ofn.lpstrDefExt = L"ifc";
+      ofn.Flags = OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT;
+      if (!GetSaveFileNameW(&ofn)) return;
+      exporter::IfcExportOptions o;
+      o.project_name = path_ ? core::to_utf8(path_->stem()) : o.project_name;
+      o.app_version = std::string(version());
+      auto r = exporter::export_ifc_file(doc_, fs::path(buf), o);
+      std::string counts;
+      for (const auto& [k, v] : r.counts) counts += std::format(" {}={}", k, v);
+      log("Exported IFC " + core::to_utf8(fs::path(buf)) + ":" + counts);
+      for (const auto& w : r.warnings) log("IFC warning: " + w);
+    });
     ImGui::Separator();
     if (ImGui::MenuItem("Exit")) glfwSetWindowShouldClose(window_, 1);
     ImGui::EndMenu();

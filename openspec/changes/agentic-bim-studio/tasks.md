@@ -50,11 +50,11 @@
 
 ## 6. IFC4 export
 
-- [ ] 6.1 STEP writer core (entity ids, header, string escaping, units in mm)
-- [ ] 6.2 Spatial structure, storeys, IfcGrid/IfcGridAxis
-- [ ] 6.3 IfcColumn/IfcBeam/IfcSlab/IfcWall with IfcExtrudedAreaSolid (rectangle and circle profiles) and materials
-- [ ] 6.4 `Pset_MCC_Agent` property sets
-- [ ] 6.5 Golden-file tests plus a test-time `ifcopenshell.validate` check and placement fidelity (≤ 0.5 mm)
+- [x] 6.1 STEP writer core (entity ids, header, string escaping, units in mm)
+- [x] 6.2 Spatial structure, storeys, IfcGrid/IfcGridAxis
+- [x] 6.3 IfcColumn/IfcBeam/IfcSlab/IfcWall with IfcExtrudedAreaSolid (rectangle and circle profiles) and materials
+- [x] 6.4 `Pset_MCC_Agent` property sets
+- [x] 6.5 Golden-file tests plus a test-time `ifcopenshell.validate` check and placement fidelity (≤ 0.5 mm)
 
 ## 7. VLM client
 

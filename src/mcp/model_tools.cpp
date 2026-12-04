@@ -6,6 +6,8 @@
 #include <map>
 #include <set>
 
+#include "core/utf8.hpp"
+#include "export/ifc_export.hpp"
 #include "model/geometry.hpp"
 #include "model/serialize.hpp"
 
@@ -448,6 +450,27 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                                         {"total", d->size()},
                                         {"unverified", unverified},
                                         {"open_step", d->in_step() ? json(d->open_step_id()) : json(nullptr)}}};
+                   }});
+
+  server.add_tool({"export_ifc",
+                   "Export the model to an IFC4 file (storeys, grid, columns, beams, slabs, walls, types, materials and "
+                   "Pset_MCC_Agent provenance). Lengths in mm. Fails while a step is open.",
+                   {{"type", "object"},
+                    {"properties", {{"path", {{"type", "string"}, {"minLength", 1}}}, {"project_name", {{"type", "string"}}}}},
+                    {"additionalProperties", false}},
+                   [d, hooks](const json& a) {
+                     if (d->in_step()) throw ToolError("commit or roll back the open step before exporting");
+                     std::filesystem::path path;
+                     if (a.contains("path")) path = core::from_utf8(a["path"].get<std::string>());
+                     else if (hooks->default_ifc_path) path = hooks->default_ifc_path();
+                     else throw ToolError("give a path for the IFC file");
+                     exporter::IfcExportOptions o;
+                     o.project_name = a.value("project_name", hooks->project_name ? hooks->project_name() : o.project_name);
+                     auto r = exporter::export_ifc_file(*d, path, o);
+                     return ToolOutput{{{"path", core::to_utf8(std::filesystem::absolute(path))},
+                                        {"bytes", r.text.size()},
+                                        {"counts", r.counts},
+                                        {"warnings", r.warnings}}};
                    }});
 
   server.add_tool({"snapshot_view",

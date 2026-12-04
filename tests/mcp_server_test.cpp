@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <set>
 
 #include "mcp/model_tools.hpp"
@@ -155,4 +156,17 @@ TEST_F(Fixture, CaseSensitiveGridLabels) {
   json r = call(server, "place_columns", {{"columns", json::array({col})}});
   auto id = r["structuredContent"]["results"][0]["element_id"].get<model::ElementId>();
   EXPECT_DOUBLE_EQ(std::get<model::Column>(doc.find(id)->data).position.x, 600);  // 'a', not 'A'
+}
+
+TEST_F(Fixture, ExportIfcTool) {
+  auto path = std::filesystem::temp_directory_path() / "mcc_tool_export.ifc";
+  std::filesystem::remove(path);
+  json r = call(server, "export_ifc", {{"path", path.string()}, {"project_name", "Demo"}});
+  ASSERT_FALSE(r["isError"]) << r.dump();
+  EXPECT_EQ(r["structuredContent"]["counts"]["IfcColumn"], 32);
+  EXPECT_TRUE(std::filesystem::exists(path));
+  EXPECT_TRUE(call(server, "export_ifc", json::object())["isError"]);  // no default path headless
+  call(server, "begin_step", {{"step_id", "open"}});
+  EXPECT_TRUE(call(server, "export_ifc", {{"path", path.string()}})["isError"]);  // step open
+  call(server, "rollback_step", json::object());
 }

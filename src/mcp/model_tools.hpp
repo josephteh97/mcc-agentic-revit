@@ -1,5 +1,6 @@
 #pragma once
 // MCP tools that read and edit the live structural model.
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -20,11 +21,14 @@ struct ModelToolHooks {
   std::function<std::optional<std::string>(const SnapshotParams&, std::string* error)> snapshot_png;
   // Called after any tool changed the document (e.g. to mark the project dirty).
   std::function<void()> on_change;
+  // Default IFC output path and project name when export_ifc is called without them.
+  std::function<std::filesystem::path()> default_ifc_path;
+  std::function<std::string()> project_name;
 };
 
 // Registers: begin_step, commit_step, rollback_step, create_levels, create_grids, define_type,
 // place_columns, create_beams, create_slabs, create_walls, set_properties, query_elements,
-// delete_elements, snapshot_view, get_model_summary.
+// delete_elements, snapshot_view, get_model_summary, export_ifc.
 void register_model_tools(McpServer& server, model::Document& doc, ModelToolHooks hooks = {});
 
 }  // namespace mcc::mcp
