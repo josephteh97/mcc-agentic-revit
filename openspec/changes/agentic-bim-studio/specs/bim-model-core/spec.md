@@ -29,6 +29,10 @@ Every element SHALL carry a `step_id`, a list of evidence references (sheet id, 
 - **WHEN** an element is queried
 - **THEN** its step_id, evidence, confidence and status are returned
 
+#### Scenario: Verified needs evidence
+- **WHEN** an element is created or updated as `Verified` with an empty evidence list
+- **THEN** it is stored `Unverified`, as it is when its confidence is below the threshold
+
 ### Requirement: Idempotent steps
 Applying a step whose `step_id` already exists SHALL update the elements previously created by that step instead of creating duplicates.
 

@@ -65,6 +65,7 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
   LoopResult r;
   std::set<std::string> offered;
   for (const auto& t : tools) offered.insert(t.value("name", ""));
+  int nudges = 0;
 
   for (r.steps = 0; r.steps < max_steps; ++r.steps) {
     if (cancel && cancel->load()) {
@@ -72,9 +73,22 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
       r.text = "cancelled";
       return r;
     }
+    if (events.on_round) {
+      std::string say = events.on_round(r.steps, max_steps);
+      if (!say.empty()) history.push_back(ChatMessage::user(say));
+    }
     AgentAction a = caller_.next(history, tools);  // VlmError propagates
     if (a.kind == AgentAction::Kind::Final) {
       caller_.record_results(history, a, {});
+      if (events.on_final && nudges < events.max_nudges) {
+        std::string say = events.on_final(a.text);
+        if (!say.empty()) {
+          ++nudges;
+          if (events.on_note) events.on_note(a.text);
+          history.push_back(ChatMessage::user(say));
+          continue;
+        }
+      }
       r.status = LoopResult::Status::Answered;
       r.text = a.text;
       return r;

@@ -194,6 +194,19 @@ void register_drawing_tools(McpServer& server, DrawingContext& ctx_ref) {
            throw ToolError("grid-detector reads the first page of a PDF only; split multi-page sets into one file per sheet");
          std::optional<int> scale;
          if (a.contains("scale")) scale = a["scale"].get<int>();
+         // The same sheet without a scale override gives the same answer: reuse it (the detector is slow).
+         if (!scale) {
+           auto cached = ctx->on_model([&]() -> std::optional<drawing::GridResult> {
+             auto it = ctx->grids.find(in.id);
+             if (it == ctx->grids.end()) return std::nullopt;
+             return it->second;
+           });
+           if (cached) {
+             json out = drawing::to_json(*cached);
+             out["sheet_id"] = in.id;
+             return ToolOutput{out};
+           }
+         }
          auto r = drawing::detect_grids(in.cfg, in.file, in.w, in.h, scale);
          ctx->on_model([&] {
            ctx->grids[in.id] = r;

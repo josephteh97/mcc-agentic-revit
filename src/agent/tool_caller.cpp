@@ -25,7 +25,66 @@ std::string extract_json_object(const std::string& s) {
   return s.substr(b, e - b + 1);
 }
 
+// End of the {...} starting at s[b] (braces inside JSON strings ignored), or npos if it never closes.
+std::size_t object_end(const std::string& s, std::size_t b) {
+  int depth = 0;
+  bool in_str = false, esc = false;
+  for (std::size_t i = b; i < s.size(); ++i) {
+    const char c = s[i];
+    if (in_str) {
+      if (esc) esc = false;
+      else if (c == '\\') esc = true;
+      else if (c == '"') in_str = false;
+      continue;
+    }
+    if (c == '"') in_str = true;
+    else if (c == '{') ++depth;
+    else if (c == '}' && --depth == 0) return i;
+  }
+  return std::string::npos;
+}
+
 }  // namespace
+
+std::vector<ToolCall> ToolCaller::tool_calls_in_text(const std::string& content, const json& mcp_tools) {
+  std::vector<ToolCall> out;
+  std::size_t b = content.find('{');
+  while (b != std::string::npos) {
+    const std::size_t e = object_end(content, b);
+    if (e == std::string::npos) break;
+    json j = json::parse(content.substr(b, e - b + 1), nullptr, false);
+    bool matched = false;
+    if (j.is_object()) {
+      const json* f = &j;
+      if (j.contains("function") && j["function"].is_object()) f = &j["function"];  // OpenAI shape
+      std::string name;
+      for (const char* k : {"name", "tool", "tool_name"})
+        if (f->contains(k) && (*f)[k].is_string()) {
+          name = (*f)[k];
+          break;
+        }
+      if (!name.empty() && find_tool(mcp_tools, name)) {
+        json args = json::object();
+        for (const char* k : {"arguments", "parameters", "args", "input"})
+          if (f->contains(k)) {
+            args = (*f)[k];
+            if (args.is_string()) args = json::parse(args.get<std::string>(), nullptr, false);  // arguments as a JSON string
+            break;
+          }
+        ToolCall tc;
+        tc.id = std::format("text_call_{}", out.size());
+        tc.name = name;
+        tc.arguments_valid_json = !args.is_discarded();
+        tc.arguments = tc.arguments_valid_json ? args : json::object();
+        tc.arguments_raw = tc.arguments_valid_json ? args.dump() : std::string{};
+        out.push_back(std::move(tc));
+        matched = true;
+      }
+    }
+    b = content.find('{', matched ? e + 1 : b + 1);  // after a call skip its arguments; else look inside
+  }
+  return out;
+}
 
 std::string ToolCaller::validate_call(const ToolCall& call, const json& mcp_tools) {
   const json* tool = find_tool(mcp_tools, call.name);
@@ -90,6 +149,16 @@ AgentAction ToolCaller::attempt(std::vector<ChatMessage>& history, const json& m
   AgentAction a;
   if (mode_ == ToolMode::ToolCalling) {
     if (raw.tool_calls.empty()) {
+      // Small models sometimes write the call into the reply ("Here's the corrected call: ```{...}```")
+      // instead of making it: run it as if it had been made.
+      if (auto calls = tool_calls_in_text(raw.content, mcp_tools); !calls.empty()) {
+        raw.tool_calls = calls;
+        a.kind = AgentAction::Kind::ToolCalls;
+        a.calls = std::move(calls);
+        for (const auto& c : a.calls)
+          if (auto err = validate_call(c, mcp_tools); !err.empty()) throw std::runtime_error(err);
+        return a;  // the calls are the reply: no text alongside
+      }
       a.kind = AgentAction::Kind::Final;
       a.text = raw.content;
       return a;

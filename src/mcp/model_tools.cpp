@@ -64,6 +64,8 @@ Provenance provenance_from(const json& it, double threshold) {
   p.status = status_from_string(it.value("status", std::string("Verified")));
   if (p.confidence < threshold && p.status == Status::Verified) p.status = Status::Unverified;  // Assumed stays Assumed
   if (it.contains("evidence")) p.evidence = it["evidence"].get<std::vector<Evidence>>();
+  // Nothing to point at means it is a guess, whatever the caller claims.
+  if (p.evidence.empty() && p.status == Status::Verified) p.status = Status::Unverified;
   return p;
 }
 

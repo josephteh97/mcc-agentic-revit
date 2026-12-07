@@ -78,6 +78,8 @@ class JobRunner {
   ItemOutcome run_check(const WorkItem& item);
   std::string level_instructions(const WorkItem& item);
   std::string element_instructions(const WorkItem& item, std::string* blocker);
+  // Text that marks/sizes the item's category on its sheet, placed on the grid (see sheet_digest.hpp).
+  std::string sheet_evidence(const WorkItem& item);
 
   void clear_step(const std::string& step_id);
   void close_open_step();

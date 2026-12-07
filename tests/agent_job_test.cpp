@@ -9,6 +9,7 @@
 #include "agent/job_store.hpp"
 #include "agent/job_tools.hpp"
 #include "agent/planner.hpp"
+#include "agent/sheet_digest.hpp"
 #include "agent/teaching.hpp"
 #include "core/config.hpp"
 #include "core/utf8.hpp"
@@ -115,7 +116,8 @@ json scripted(const json& req) {
   if (task.find("L2:Slab:S1") != std::string::npos) return reply_text("This sheet shows no slabs.");
   if (task.find("L2:Wall:S1") != std::string::npos) {
     json args = {{"step_id", "L2:Wall:S1"},
-                 {"walls", {{{"type", "W1 300"}, {"base_level", "L2"}, {"top_level", "L3"}, {"start", {0, 4000}}, {"end", {4000, 4000}}, {"key", "wall-L2-1"}}}}};
+                 {"walls", {{{"type", "W1 300"}, {"base_level", "L2"}, {"top_level", "L3"}, {"start", {0, 4000}}, {"end", {4000, 4000}}, {"key", "wall-L2-1"},
+                                {"evidence", {{{"sheet_id", "S1"}, {"quote", "W1"}}}}}}}};
     return after_tools ? reply_text("Built 1 wall.") : reply_tool("create_walls", args.dump());
   }
   return reply_text("nothing to do");
@@ -482,4 +484,144 @@ TEST(JobRunner, GridItemFromReferenceSheet) {
     EXPECT_EQ(g->provenance.evidence.at(0).sheet_id, sheet);
   }
   EXPECT_TRUE(rig.store->uncertainties(job, "open").empty());
+
+  // The sheet digest a column item gets: sizes on the plan placed at grid intersections (detect_grids is cached now).
+  json grid = rig.server.call_tool("detect_grids", {{"sheet_id", sheet}})["structuredContent"];
+  GridFrame frame = grid_frame(grid);
+  ASSERT_TRUE(frame.ok());
+  json hits = rig.server.call_tool("search_text", {{"pattern", category_text_pattern("Column")}, {"regex", true}, {"sheet_id", sheet}, {"limit", 600}})
+                  ["structuredContent"]["hits"];
+  std::string digest = sheet_digest(hits, frame);
+  EXPECT_NE(digest.find("\"400x400\""), std::string::npos) << digest;
+  EXPECT_NE(digest.find("nearest grid intersection"), std::string::npos) << digest;
+}
+
+TEST(SheetDigest, TextIsPlacedOnTheGrid) {
+  // Two V lines 100 pt apart = 8400 mm; two H lines (sheet y grows downward, model y upward).
+  json grid = {{"lines", {{{"label", "A"}, {"axis", "V"}, {"position_pt", 100}},
+                          {{"label", "B"}, {"axis", "V"}, {"position_pt", 200}},
+                          {{"label", "1"}, {"axis", "H"}, {"position_pt", 500}},
+                          {{"label", "2"}, {"axis", "H"}, {"position_pt", 400}}}},
+               {"model_grids", {{{"label", "A"}, {"axis", "V"}, {"start", {0, -1000}}},
+                                {{"label", "B"}, {"axis", "V"}, {"start", {8400, -1000}}},
+                                {{"label", "1"}, {"axis", "H"}, {"start", {-1000, 0}}},
+                                {{"label", "2"}, {"axis", "H"}, {"start", {-1000, 8400}}}}}};
+  GridFrame f = grid_frame(grid);
+  ASSERT_TRUE(f.ok());
+  auto mm = f.to_mm(200, 400);
+  ASSERT_TRUE(mm);
+  EXPECT_NEAR((*mm)[0], 8400, 1e-6);
+  EXPECT_NEAR((*mm)[1], 8400, 1e-6);
+  json hits = {{{"text", "C1 400x400"}, {"bbox", {101, 498, 103, 500}}},   // beside A/1
+               {{"text", "C1 400x400"}, {"bbox", {199, 401, 201, 403}}},   // beside B/2
+               {{"text", "C1 = 400x400 RC COLUMN"}, {"bbox", {900, 900, 950, 910}}}};  // the legend, far off the grid
+  std::string d = sheet_digest(hits, f);
+  EXPECT_NE(d.find("\"C1 400x400\" x2: [\"A\",\"1\"]"), std::string::npos) << d;
+  EXPECT_NE(d.find("[\"B\",\"2\"]"), std::string::npos) << d;
+  EXPECT_NE(d.find("elsewhere on the sheet"), std::string::npos) << d;
+  EXPECT_NE(d.find("RC COLUMN"), std::string::npos) << d;
+  EXPECT_TRUE(sheet_digest(json::array(), f).empty());
+  EXPECT_FALSE(grid_frame(json{{"refused", true}}).ok());
+}
+
+TEST(Provenance, VerifiedWithoutEvidenceIsStoredUnverified) {
+  // Live run, Gemma-SEA-LION 4B: it created L2 at 550 mm "Verified", confidence 1.0, with no evidence at all.
+  Rig rig("mcc_job_prov.mccbim");
+  json r = rig.server.call_tool("create_levels", {{"levels", {{{"name", "L7"}, {"elevation", 30000}},
+                                                               {{"name", "L8"}, {"elevation", 34000}, {"evidence", {{{"sheet_id", "S1"}, {"quote", "L8 +34.000"}}}}}}}});
+  ASSERT_EQ(r["structuredContent"]["ok_count"], 2);
+  auto status_of = [&](const char* name) {
+    for (const auto* e : rig.doc.elements(model::Category::Level))
+      if (std::get<model::Level>(e->data).name == name) return e->provenance.status;
+    return model::Status::Assumed;
+  };
+  EXPECT_EQ(status_of("L7"), model::Status::Unverified);
+  EXPECT_EQ(status_of("L8"), model::Status::Verified);
+}
+
+namespace {
+std::string last_user_text(const json& req) {
+  const auto& m = req["messages"];
+  for (auto it = m.rbegin(); it != m.rend(); ++it)
+    if ((*it).value("role", "") == "user") {
+      const auto& c = (*it)["content"];
+      return c.is_string() ? c.get<std::string>() : c.dump();
+    }
+  return {};
+}
+json wall_args(const std::string& step) {
+  return {{"step_id", step},
+          {"walls", {{{"type", "W1 300"}, {"base_level", "L2"}, {"top_level", "L3"}, {"start", {0, 4000}}, {"end", {4000, 4000}}, {"key", "wall-L2-1"},
+                      {"evidence", {{{"sheet_id", "S1"}, {"quote", "W1"}}}}}}}};
+}
+}  // namespace
+
+TEST(Steering, ToolCallWrittenAsTextIsRun) {
+  // Live run, Gemma-SEA-LION 4B: "Here's the corrected call: ```{"name": "place_columns", ...}```" and no tool call.
+  Rig rig("mcc_job_textcall.mccbim");
+  MockServer srv([](const json& req) {
+    if (last_role(req) == "tool") return reply_text("Built 1 wall.");
+    return reply_text("I apologize. Here's the corrected call:\n```\n{\"name\": \"create_walls\", \"arguments\": " + wall_args("L2:Wall:S1").dump() +
+                      "}\n```");
+  });
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Wall"});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.store->items(job)[0].status, "done");
+  EXPECT_EQ(rig.count(model::Category::Wall), 1);
+
+  json tools = json::array({{{"name", "create_walls"}, {"inputSchema", {{"type", "object"}}}}});
+  EXPECT_TRUE(ToolCaller::tool_calls_in_text("The grid is {\"A\": 1}. No calls here.", tools).empty());
+  auto calls = ToolCaller::tool_calls_in_text("{\"function\": {\"name\": \"create_walls\", \"arguments\": \"{\\\"walls\\\": []}\"}}", tools);
+  ASSERT_EQ(calls.size(), 1u);
+  EXPECT_TRUE(calls[0].arguments.contains("walls"));
+}
+
+TEST(Steering, AnnouncedWorkIsSentBackOnceToBuild) {
+  // Live run, Gemma-SEA-LION 4B: "Now, let's create the slabs." as its final reply, nothing built.
+  Rig rig("mcc_job_nudge.mccbim");
+  MockServer srv([](const json& req) {
+    if (last_role(req) == "tool") return reply_text("Built 1 wall.");
+    if (last_user_text(req).find("NONE") != std::string::npos) return reply_tool("create_walls", wall_args("L2:Wall:S1").dump());
+    return reply_text("I defined the wall types. Now, let's create the walls.");
+  });
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Wall"});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.store->items(job)[0].status, "done");
+  EXPECT_EQ(rig.count(model::Category::Wall), 1);
+}
+
+TEST(Steering, NoneMeansNoneAndIsNotNudged) {
+  Rig rig("mcc_job_none.mccbim");
+  MockServer srv([](const json&) { return reply_text("NONE: the sheet shows no walls."); });
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Wall"});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.store->items(job)[0].status, "skipped");
+  EXPECT_EQ(srv.requests.size(), 1u);
+}
+
+TEST(Steering, SearchingUntilTheLimitIsToldToBuild) {
+  // Live run, qwen3.5:4b: search_text for 12 rounds, never a build tool.
+  Rig rig("mcc_job_rounds.mccbim");
+  MockServer srv([](const json& req) {
+    if (last_role(req) == "tool" && first_user_text(req) != last_user_text(req) && last_user_text(req).find("Stop searching") != std::string::npos)
+      return reply_text("Built 1 wall.");
+    if (last_user_text(req).find("Stop searching") != std::string::npos) return reply_tool("create_walls", wall_args("L2:Wall:S1").dump());
+    return reply_tool("get_model_summary", "{}");
+  });
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Wall"});
+  JobRunner runner = rig.runner(&client, online_caps());  // 6 rounds: told at round 2
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.count(model::Category::Wall), 1);
+  EXPECT_EQ(rig.store->items(job)[0].status, "done");
 }

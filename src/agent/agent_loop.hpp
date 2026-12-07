@@ -18,6 +18,12 @@ namespace mcc::agent {
 struct LoopEvents {
   std::function<void(const ToolCall&, const nlohmann::json& result)> on_tool;  // after each call
   std::function<void(const std::string&)> on_note;                              // model text between calls
+  // Steering (both optional; a non-empty return is sent to the model as a user message and the loop goes on):
+  // on_final: the model gave a final answer; return a nudge to send it back to work (at most max_nudges times).
+  std::function<std::string(const std::string& final_text)> on_final;
+  // on_round: before tool round `step` (0-based) of `max_steps`.
+  std::function<std::string(int step, int max_steps)> on_round;
+  int max_nudges = 1;
 };
 
 struct LoopResult {

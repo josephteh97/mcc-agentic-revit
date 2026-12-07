@@ -25,6 +25,22 @@ The agent SHALL run a loop that sends the conversation, the available tools and 
 - **WHEN** the VLM returns a tool call with invalid arguments
 - **THEN** the agent returns the validation error to the VLM once, and on a second failure records an uncertainty and continues
 
+#### Scenario: Tool call written as text
+- **WHEN** the VLM writes a call to an offered tool into its reply text instead of making the call
+- **THEN** the agent runs it as a tool call (validated like any other)
+
+#### Scenario: Build item ends with nothing built
+- **WHEN** a build work item's final answer comes with nothing built, and it is not `NONE: <why>`
+- **THEN** the agent sends the model back once to build with what it has (guesses at low confidence, so Unverified)
+
+#### Scenario: Rounds running out
+- **WHEN** four tool rounds remain on a build work item and the model has not called the build tool
+- **THEN** the agent tells it once to stop searching and build
+
+#### Scenario: Evidence up front
+- **WHEN** a build work item starts on a sheet with a text layer
+- **THEN** its instructions carry the text that marks or sizes that category, each span on the plan placed at its nearest grid intersection
+
 ### Requirement: Cited Q&A
 When the user asks a question about the drawings or the model, the agent SHALL answer using tools, and SHALL cite the sheet and region, or the element ids, that support each factual claim. It SHALL say when it cannot find supporting evidence.
 

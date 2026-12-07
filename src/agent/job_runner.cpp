@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <format>
+#include <cctype>
 #include <cmath>
 #include <map>
 #include <regex>
 #include <set>
 
 #include "agent/ingest.hpp"
+#include "agent/sheet_digest.hpp"
 #include "agent/teaching.hpp"
 
 namespace mcc::agent {
@@ -396,6 +398,7 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
   std::string grid_labels;
   for (const auto& g : grid_q.value("elements", json::array())) grid_labels += (grid_labels.empty() ? "" : " ") + g["data"].value("label", "");
 
+  const std::string digest = sheet_evidence(item);
   const std::string tool_name = item.category == "Column" ? "place_columns" : item.category == "Beam" ? "create_beams" : item.category == "Slab" ? "create_slabs" : "create_walls";
   const std::string prefix = item.category == "Column" ? "col" : item.category == "Beam" ? "beam" : item.category == "Slab" ? "slab" : "wall";
   std::string where = vertical ? std::format("base level {} and top level {}", item.storey, above)
@@ -405,17 +408,36 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
       "Build every {} shown on plan sheet {} for storey {}, with {}.\n"
       "Grid lines in the model: {}.\n"
       "{} types already defined: {}.\n\n"
+      "{}"
       "Steps:\n"
-      "1. Find the {} on {}: search_text for their marks (e.g. type marks like C1, B2, W1, or 'COLUMN', 'BEAM'), read_text the legend "
-      "or schedule, and crop_region at 200 DPI to read sizes and positions. Sizes must come from figured text.\n"
+      "1. Find the {} on {}{}. Sizes must come from figured text.\n"
       "2. define_type once for each new type (name verbatim from the drawing, e.g. 'C1 800x800').\n"
       "3. Call {} with step_id \"{}\" on every call. Give each element a key like \"{}-{}-<grid or mark>\" and evidence "
       "(sheet_id \"{}\", the quoted text, bbox). Use grid intersections (at_grid / {{\"grid\": [\"A\",\"1\"]}}) where the element sits on the grid.\n"
       "4. Confidence below {:.2f} means Unverified; for anything you cannot establish call record_uncertainty with your best guess.\n"
-      "5. When done, reply with a one-line summary: how many you built and what was unclear. If the sheet shows no {}, say so.",
+      "5. When done, reply with a one-line summary: how many you built and what was unclear. If the sheet shows no {}, reply NONE: <why>.",
       item.key, item.title, plural(item.category), item.sheet_id, item.storey, where, grid_labels.empty() ? "(none)" : grid_labels,
-      item.category, types.empty() ? "(none)" : types.dump(), plural(item.category), item.sheet_id, tool_name, item.key, prefix,
+      item.category, types.empty() ? "(none)" : types.dump(),
+      digest.empty() ? std::string{} : "Already read from " + item.sheet_id + " for you:\n" + digest + "\n",
+      plural(item.category), item.sheet_id,
+      digest.empty() ? ": search_text for their marks (e.g. type marks like C1, B2, W1, or 'COLUMN', 'BEAM'), read_text the legend "
+                       "or schedule, and crop_region at 200 DPI to read sizes and positions"
+                     : ": start from the text above (it is already placed on the grid); search or crop only for what it leaves "
+                       "unclear, and build as soon as you can",
+      tool_name, item.key, prefix,
       item.storey, item.sheet_id, cfg_.confidence_threshold, plural(item.category));
+}
+
+std::string JobRunner::sheet_evidence(const WorkItem& item) {
+  const std::string pattern = category_text_pattern(item.category);
+  if (pattern.empty() || item.sheet_id.empty()) return {};
+  json hits_res = tool("search_text", {{"pattern", pattern}, {"regex", true}, {"sheet_id", item.sheet_id}, {"limit", 600}});
+  if (hits_res.value("isError", false)) return {};
+  json hits = hits_res.value("structuredContent", json::object()).value("hits", json::array());
+  if (hits.empty()) return {};
+  json grid = tool("detect_grids", {{"sheet_id", item.sheet_id}});
+  GridFrame frame = grid.value("isError", false) ? GridFrame{} : grid_frame(grid.value("structuredContent", json::object()));
+  return sheet_digest(hits, frame);
 }
 
 JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std::string& instructions, const std::atomic<bool>& pause) {
@@ -442,10 +464,44 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
   pc.mcp_tools = tools;
   std::vector<ChatMessage> history{ChatMessage::system(system_prompt(pc)), ChatMessage::user(instructions)};
   LoopEvents ev;
+  const std::string build_tool = item.category == "Column" ? "place_columns"
+                                 : item.category == "Beam" ? "create_beams"
+                                 : item.category == "Slab" ? "create_slabs"
+                                 : item.category == "Wall" ? "create_walls"
+                                                           : "";
+  bool tried_build = false;
   ev.on_tool = [&](const ToolCall& c, const json& res) {
     log(std::format("    {}{}", c.name, res.value("isError", false) ? " (error)" : ""));
+    if (c.name == build_tool) tried_build = true;
     if (hooks_.on_tool) hooks_.on_tool(c, res);
   };
+  if (!build_tool.empty()) {
+    // Small models stop after announcing the work ("Now let's create the slabs"), or search until the
+    // round limit. Send them back once to build with what they have; a guess is fine (it is Unverified).
+    auto built_in_step = [&] {
+      return tool("query_elements", {{"step_id", item.key}, {"limit", 1}}).value("structuredContent", json::object()).value("count", 0);
+    };
+    ev.max_nudges = 1;
+    ev.on_final = [&, build_tool](const std::string& text) -> std::string {
+      std::string head = text.substr(0, std::min<std::size_t>(text.size(), 12));
+      std::transform(head.begin(), head.end(), head.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+      if (head.find("NONE") != std::string::npos || built_in_step() > 0) return {};
+      log("    (nudged: nothing built yet)");
+      return std::format(
+          "You have not built any {} yet. If sheet {} shows {}, call {} NOW with step_id \"{}\" using what you already know "
+          "(the text and grid positions in the first message). Give guesses confidence 0.3 so they are marked Unverified for "
+          "the user. If the sheet really shows no {}, reply exactly: NONE: <why>.",
+          plural(item.category), item.sheet_id, plural(item.category), build_tool, item.key, plural(item.category));
+    };
+    ev.on_round = [&, build_tool](int step, int max_steps) -> std::string {
+      if (step != std::max(1, max_steps - 4) || tried_build || built_in_step() > 0) return {};
+      log("    (nudged: rounds running out)");
+      return std::format(
+          "You have used {} of {} tool rounds and built nothing. Stop searching. Call {} now with step_id \"{}\" for the "
+          "{} you can place (confidence 0.3 for guesses), then reply with a one-line summary.",
+          step, max_steps, build_tool, item.key, plural(item.category));
+    };
+  }
   LoopResult lr = loop.run(history, tools, cfg_.max_steps_per_item, &pause, ev);
 
   json q = tool("query_elements", {{"step_id", item.key}, {"limit", 2000}}).value("structuredContent", json::object());

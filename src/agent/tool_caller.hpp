@@ -44,6 +44,9 @@ class ToolCaller {
 
   // Parses a StructuredJson reply. Throws std::runtime_error with a message meant for the model.
   static AgentAction parse_json_reply(const std::string& content);
+  // Tool calls written into a reply's text ({"name": <offered tool>, "arguments": {...}}, also "tool"/"parameters"
+  // and the OpenAI {"function": {...}} shape), in order. Objects naming no offered tool are ignored.
+  static std::vector<ToolCall> tool_calls_in_text(const std::string& content, const nlohmann::json& mcp_tools);
 
  private:
   AgentAction attempt(std::vector<ChatMessage>& history, const nlohmann::json& mcp_tools, ChatResponse& raw) const;
