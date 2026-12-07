@@ -225,11 +225,18 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
     wrapper, start = end, evidence repeated per beam (the first beam alone passes 1024 tokens).
   - The wall's top level is RF (875 mm), now **below** its base L2 (4500 mm) after the correction: nothing checks
     top > base after levels move, and the stale RF level is left in place.
+- **Rerun 5 (forced JSON mode, compact tool list, example call; 35 + 35 min): no frame elements.** Result: 2 done,
+  4 skipped, 4 uncertain; levels assumed then corrected to 4500/9000, grid 7 × 4. Gemma still writes confidence,
+  status, evidence and step_id on **every element**, so one `place_columns` call of 5 columns (~2000 chars) does not
+  finish inside 1024 tokens and there is no complete call to salvage. Also: a call with no `"tool"` key, beams with
+  start = end, `define_type` with an extra `type` field, quote "C1 800x800" for a "C1 400x400" type, and one Ollama
+  "token repeat limit reached" error (paused, resumed). The compact tool list did make prompts and turns faster
+  (phase 1 in 35 min instead of hitting the 60 min limit).
 
 ## Next
 
-- Gemma 4B on CPU builds levels, grid and a wall, not yet the frame. Options: force StructuredJson mode for it
-  (cut-off salvage works there), a compact build-tool schema (fewer fields per element), and a check for
-  elements whose top level is not above their base after levels change.
+- Gemma 4B on CPU: steering gains are flattening out. One more lever: repair a cut-off call (keep the
+  elements completed before the cut, close the brackets) so every capped turn still builds something. Otherwise
+  wait for the target Qwen-SEA-LION 27B.
 - Group 11: end-to-end validation (CR301 eval set, SEA-LION run, 11.5 on a real model).
 - Task 0.4 still needs the user's OK.
