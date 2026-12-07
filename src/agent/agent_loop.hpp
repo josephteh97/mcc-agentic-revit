@@ -48,6 +48,7 @@ class AgentLoop {
   nlohmann::json tools_for(Purpose purpose) const;
 
   ToolMode mode() const { return caller_.mode(); }
+  void set_max_tokens(int n) { caller_.set_max_tokens(n); }
 
   // Tool result -> text for the model (truncated) and the PNG images it carried.
   static std::string result_text(const nlohmann::json& result, std::size_t limit = 8000);

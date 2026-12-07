@@ -5,6 +5,8 @@
 
 #include "mcp/json_schema.hpp"
 
+#include <spdlog/spdlog.h>
+
 namespace mcc::agent {
 
 using nlohmann::json;
@@ -51,7 +53,10 @@ std::vector<ToolCall> ToolCaller::tool_calls_in_text(const std::string& content,
   std::size_t b = content.find('{');
   while (b != std::string::npos) {
     const std::size_t e = object_end(content, b);
-    if (e == std::string::npos) break;
+    if (e == std::string::npos) {  // never closes (a reply cut off mid-way): the calls inside it may still be complete
+      b = content.find('{', b + 1);
+      continue;
+    }
     json j = json::parse(content.substr(b, e - b + 1), nullptr, false);
     bool matched = false;
     if (j.is_object()) {
@@ -144,7 +149,32 @@ AgentAction ToolCaller::attempt(std::vector<ChatMessage>& history, const json& m
   ChatRequestOptions opts;
   if (mode_ == ToolMode::ToolCalling) opts.tools = openai_tools_from_mcp(mcp_tools);
   else opts.json_mode = true;
+  if (max_tokens_ > 0) opts.max_tokens = max_tokens_;
   raw = client_.chat(history, opts);
+  if (max_tokens_ > 0 && raw.finish_reason == "length") {
+    const std::string& c = raw.content;
+    spdlog::info("model reply cut off at {} tokens ({} chars): {} ... {}", max_tokens_, c.size(), c.substr(0, 400),
+                 c.size() > 400 ? c.substr(c.size() - std::min<std::size_t>(c.size() - 400, 300)) : std::string{});
+    // Small models pack many calls into one turn. The calls finished before the cut are good: run those, drop
+    // the one cut mid-way, and tell the model where it stopped.
+    std::vector<ToolCall> done = (mode_ == ToolMode::ToolCalling && !raw.tool_calls.empty()) ? raw.tool_calls
+                                                                                              : tool_calls_in_text(c, mcp_tools);
+    std::erase_if(done, [&](const ToolCall& call) { return !validate_call(call, mcp_tools).empty(); });
+    raw.tool_calls.clear();  // a call cut off mid-way is not a call
+    if (done.empty())
+      throw std::runtime_error(std::format(
+          "your reply was cut off at {} tokens. Keep each reply short: at most 5 elements per tool call, with evidence and confidence given once for the whole call, and make several calls",
+          max_tokens_));
+    raw.tool_calls = done;
+    AgentAction a;
+    a.kind = AgentAction::Kind::ToolCalls;
+    a.calls = std::move(done);
+    a.notice = std::format(
+        "Your reply was cut off at {} tokens: only the {} complete tool call(s) before the cut ran (results above). "
+        "Continue with what is left, in shorter replies (one or two calls each).",
+        max_tokens_, a.calls.size());
+    return a;
+  }
 
   AgentAction a;
   if (mode_ == ToolMode::ToolCalling) {
@@ -221,6 +251,7 @@ void ToolCaller::record_results(std::vector<ChatMessage>& history, const AgentAc
     history.push_back(said);
     for (std::size_t i = 0; i < action.calls.size(); ++i)
       history.push_back(ChatMessage::tool_result(action.calls[i], i < results.size() ? results[i] : ""));
+    if (!action.notice.empty()) history.push_back(ChatMessage::user(action.notice));
   } else {
     json calls = json::array();
     for (const auto& c : action.calls) calls.push_back({{"tool", c.name}, {"arguments", c.arguments}});
@@ -228,6 +259,7 @@ void ToolCaller::record_results(std::vector<ChatMessage>& history, const AgentAc
     std::string text = "Tool results:\n";
     for (std::size_t i = 0; i < action.calls.size(); ++i)
       text += std::format("- {}: {}\n", action.calls[i].name, i < results.size() ? results[i] : "");
+    if (!action.notice.empty()) text += "\n" + action.notice;
     history.push_back(ChatMessage::user(text));
   }
 }

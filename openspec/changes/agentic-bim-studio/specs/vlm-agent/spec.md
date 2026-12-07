@@ -29,6 +29,10 @@ The agent SHALL run a loop that sends the conversation, the available tools and 
 - **WHEN** the VLM writes a call to an offered tool into its reply text instead of making the call
 - **THEN** the agent runs it as a tool call (validated like any other)
 
+#### Scenario: Reply cut off at the turn cap
+- **WHEN** a model turn reaches the configured token cap (`agent.max_tokens_per_turn`)
+- **THEN** the agent runs the tool calls completed before the cut, drops the one cut mid-way, and tells the model to continue in shorter replies; a cut-off reply with no complete call counts as an invalid reply
+
 #### Scenario: Build item ends with nothing built
 - **WHEN** a build work item's final answer comes with nothing built, and it is not `NONE: <why>`
 - **THEN** the agent sends the model back once to build with what it has (guesses at low confidence, so Unverified)

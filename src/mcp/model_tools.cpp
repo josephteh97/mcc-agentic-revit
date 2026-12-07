@@ -50,7 +50,11 @@ json batch(const char* field, json item_schema) {
   return {{"type", "object"},
           {"properties",
            {{"step_id", {{"type", "string"}, {"description", "step to run in; opened and committed automatically if no step is open"}}},
-            {field, {{"type", "array"}, {"items", item_schema}, {"minItems", 1}}}}},
+            {field, {{"type", "array"}, {"items", item_schema}, {"minItems", 1}}},
+            // Given once for the whole call; an element's own value wins. Saves a small model repeating them per element.
+            {"confidence", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"description", "for every element that gives none"}}},
+            {"status", {{"type", "string"}, {"enum", {"Verified", "Unverified", "Assumed"}}, {"description", "for every element that gives none"}}},
+            {"evidence", evidence_schema()}}},
           {"required", {field}},
           {"additionalProperties", false}};
 }
@@ -139,7 +143,10 @@ json run_batch(Document& doc, const json& args, const char* field, ModelToolHook
   const auto& items = args.at(field);
   for (std::size_t i = 0; i < items.size(); ++i) {
     try {
-      auto r = fn(items[i]);
+      json it = items[i];
+      for (const char* k : {"confidence", "status", "evidence"})
+        if (args.contains(k) && it.is_object() && !it.contains(k)) it[k] = args[k];
+      auto r = fn(it);
       results.push_back({{"index", i}, {"ok", true}, {"element_id", r.id}, {"key", r.key}, {"action", r.action}});
       ++ok;
     } catch (const std::exception& ex) {

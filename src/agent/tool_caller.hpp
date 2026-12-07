@@ -21,6 +21,7 @@ struct AgentAction {
   std::vector<ToolCall> calls;
   std::string text;   // final answer (Final) or the model's accompanying text
   std::string error;  // why it failed (Failed)
+  std::string notice; // told to the model after the results (e.g. its reply was cut off and only part of it ran)
   int attempts = 0;
 };
 
@@ -28,6 +29,8 @@ class ToolCaller {
  public:
   ToolCaller(const VlmClient& client, ToolMode mode) : client_(client), mode_(mode) {}
   ToolMode mode() const { return mode_; }
+  // Cap on the tokens of one model turn (0 = none). A turn cut off at the cap counts as an invalid reply.
+  void set_max_tokens(int n) { max_tokens_ = n; }
 
   // `history` must start with the system prompt. Validation retries are appended to it, so the
   // conversation the model saw is preserved. mcp_tools is the MCP tools/list array.
@@ -53,6 +56,7 @@ class ToolCaller {
 
   const VlmClient& client_;
   ToolMode mode_;
+  int max_tokens_ = 0;
 };
 
 }  // namespace mcc::agent

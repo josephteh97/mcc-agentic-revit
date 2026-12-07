@@ -336,6 +336,7 @@ void StudioApp::start_build(bool resume) {
   if (!caps.online()) post_chat("system", "The model is offline: only the grid can be built; other work items will wait as questions.");
   agent::RunnerConfig cfg;
   cfg.max_steps_per_item = config_.get<int>("/agent/max_tool_steps_per_item"_json_pointer, 12);
+  cfg.max_tokens_per_turn = config_.get<int>("/agent/max_tokens_per_turn"_json_pointer, 1024);
   cfg.assumed_storey_height_mm = config_.get<double>("/agent/assumed_storey_height_mm"_json_pointer, 4000.0);
   cfg.confidence_threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
   cfg.project_name = project_name();

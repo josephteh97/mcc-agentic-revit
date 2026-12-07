@@ -412,7 +412,7 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
       "Steps:\n"
       "1. Find the {} on {}{}. Sizes must come from figured text.\n"
       "2. define_type once for each new type (name verbatim from the drawing, e.g. 'C1 800x800').\n"
-      "3. Call {} with step_id \"{}\" on every call. Give each element a key like \"{}-{}-<grid or mark>\" and evidence "
+      "3. Call {} with step_id \"{}\" on every call. At most 5 elements per call: make several calls. Give confidence and evidence ONCE per call (top-level \"confidence\" and \"evidence\", they apply to every element in it). Give each element a key like \"{}-{}-<grid or mark>\" and evidence "
       "(sheet_id \"{}\", the quoted text, bbox). Use grid intersections (at_grid / {{\"grid\": [\"A\",\"1\"]}}) where the element sits on the grid.\n"
       "4. Confidence below {:.2f} means Unverified; for anything you cannot establish call record_uncertainty with your best guess.\n"
       "5. When done, reply with a one-line summary: how many you built and what was unclear. If the sheet shows no {}, reply NONE: <why>.",
@@ -443,6 +443,7 @@ std::string JobRunner::sheet_evidence(const WorkItem& item) {
 JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std::string& instructions, const std::atomic<bool>& pause) {
   clear_step(item.key);  // clean slate: a rerun or recovery never duplicates
   AgentLoop loop(server_, *client_, caps_.mode);
+  loop.set_max_tokens(cfg_.max_tokens_per_turn);
   PromptContext pc;
   pc.purpose = Purpose::Build;
   pc.mode = caps_.mode;

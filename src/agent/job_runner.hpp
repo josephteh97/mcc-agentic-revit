@@ -24,6 +24,7 @@ namespace mcc::agent {
 
 struct RunnerConfig {
   int max_steps_per_item = 14;
+  int max_tokens_per_turn = 1024;  // one model turn; ~6 min at 2.7 tokens/s on CPU with a long prompt (0 = no cap)
   double confidence_threshold = 0.7;
   std::string project_name;
   std::vector<std::string> lessons;  // injected into every system prompt (learn-and-do)

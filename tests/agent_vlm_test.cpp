@@ -208,3 +208,42 @@ TEST(Prompts, RulesLessonsAndJsonMode) {
   EXPECT_NE(j.find("## How to reply"), std::string::npos);
   EXPECT_NE(j.find("place_columns"), std::string::npos);
 }
+
+TEST(ToolCaller, ReplyCutOffAtTheTokenCapIsInvalid) {
+  // Live run, Gemma-SEA-LION 4B on CPU: one turn generated for 10 minutes until the request timed out.
+  std::atomic<int> n{0};
+  MockServer srv([&](const json& req) {
+    EXPECT_EQ(req.value("max_tokens", 0), 256);
+    if (++n == 1) return json{{"choices", {{{"index", 0}, {"message", {{"role", "assistant"}, {"content", "{\"name\": \"place_columns\", \"arguments\": {\"columns\": [{"}}}, {"finish_reason", "length"}}}}};
+    return reply_text("Done.");
+  });
+  VlmClient client(srv.config());
+  ToolCaller caller(client, ToolMode::ToolCalling);
+  caller.set_max_tokens(256);
+  std::vector<ChatMessage> history{ChatMessage::system("s"), ChatMessage::user("go")};
+  AgentAction a = caller.next(history, mcp_tools());
+  EXPECT_EQ(a.kind, AgentAction::Kind::Final);
+  EXPECT_EQ(a.attempts, 2);
+  EXPECT_NE(srv.requests[1]["messages"].dump().find("cut off at 256 tokens"), std::string::npos);
+}
+
+TEST(ToolCaller, CallsFinishedBeforeTheCutStillRun) {
+  // Live run, Gemma-SEA-LION 4B: correct place_columns calls, several per turn, the last cut off at the cap.
+  const std::string cut =
+      R"({"action": "call_tools", "calls": [{"tool": "place_columns", "arguments": {"columns": [{"at_grid": ["1", "A"], "evidence": {"quote": "C1"}}]}}, )"
+      R"({"tool": "place_columns", "arguments": {"columns": [{"at_grid": ["2", "A"], "evidence": {"quo)";
+  MockServer srv([&](const json&) {
+    return json{{"choices", {{{"index", 0}, {"message", {{"role", "assistant"}, {"content", cut}}}, {"finish_reason", "length"}}}}};
+  });
+  VlmClient client(srv.config());
+  ToolCaller caller(client, ToolMode::StructuredJson);
+  caller.set_max_tokens(256);
+  std::vector<ChatMessage> history{ChatMessage::system("s"), ChatMessage::user("go")};
+  AgentAction a = caller.next(history, mcp_tools());
+  ASSERT_EQ(a.kind, AgentAction::Kind::ToolCalls);
+  EXPECT_EQ(a.attempts, 1);
+  ASSERT_EQ(a.calls.size(), 1u);
+  EXPECT_EQ(a.calls[0].arguments["columns"][0]["at_grid"][0], "1");
+  caller.record_results(history, a, {"placed 1 column"});
+  EXPECT_NE(history.back().content.find("only the 1 complete tool call(s) before the cut ran"), std::string::npos);
+}

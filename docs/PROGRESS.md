@@ -32,7 +32,7 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 13 | Incomplete drawings: build on guesses, ask once, **Assumed** status (design D14) | done; head-to-head run 2026-12-04 |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **118 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+Tests: **127 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
 needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
@@ -199,8 +199,25 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
 - Live check (2026-12-04): demo storey, capture, mark the front-right column, "make these 900x900", Apply -> exactly
   `col-D1` changed to a new type `C1 900x900`, step `edit-1`, and the screenshot was stored in the project.
 
+### Fixes for gaps 1–4 (commit e7ceeb8) and what the Gemma reruns showed (2026-12-07)
+- Gap 1: Verified with an empty evidence list is stored Unverified.
+- Gap 2: tool calls written as text (`{"name"/"tool": ..., "arguments"/"parameters": ...}`, OpenAI shape too) are run.
+- Gap 3: a build item that ends with nothing built and no `NONE: <why>` is sent back once ("call the tool NOW,
+  confidence 0.3 for guesses, or reply NONE"); 4 rounds before the limit a searching-only item is told to stop searching.
+- Gap 4: each build item starts with a **sheet digest**: the category's text from the sheet (`search_text` with a
+  category regex), placed on the nearest grid intersection (`["V","H"] +dx/+dy` mm, least-squares sheet→mm fit).
+- Rerun 1: a columns turn generated for 10 min (~3000 tokens) and timed out. → `agent.max_tokens_per_turn`
+  (1024) caps each turn; `vlm.timeout_s` 900. On CPU Gemma writes ~5 tok/s (2.7 tok/s at an 8k-token prompt), so
+  turn size, not context, is the limit.
+- Rerun 2/3: every build turn hit the cap. The log (cut-off replies are logged) showed **correct** `place_columns`
+  calls — right grid refs, type, evidence — but several calls per turn with evidence repeated per element.
+  → build tools take call-level `confidence`/`status`/`evidence`; prompt asks ≤5 elements per call; and a cut-off
+  reply now **runs the calls completed before the cut** and tells the model to continue (only a reply with no
+  complete call is invalid).
+- Rerun 3 also showed the start-up probe can fail at random (phase 2 ran in StructuredJson mode); both modes work.
+
 ## Next
 
-- Fix the head-to-head gaps 1–4 above, then rerun Gemma on MRS.
+- Rerun 4 of Gemma on MRS with cut-off salvage (results to be added).
 - Group 11: end-to-end validation (CR301 eval set, SEA-LION run, 11.5 on a real model).
 - Task 0.4 still needs the user's OK.

@@ -625,3 +625,22 @@ TEST(Steering, SearchingUntilTheLimitIsToldToBuild) {
   EXPECT_EQ(rig.count(model::Category::Wall), 1);
   EXPECT_EQ(rig.store->items(job)[0].status, "done");
 }
+
+TEST(Provenance, CallLevelEvidenceAppliesToEveryElement) {
+  // Live run, Gemma-SEA-LION 4B: per-element evidence made every turn run past the token cap.
+  Rig rig("mcc_job_calllevel.mccbim");
+  json r = rig.server.call_tool("place_columns",
+                                {{"step_id", "L2:Column:S1"},
+                                 {"confidence", 0.9},
+                                 {"evidence", {{{"sheet_id", "S1"}, {"quote", "C1 800x800"}}}},
+                                 {"columns", {{{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"at_grid", {"A", "1"}}},
+                                              {{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"at_grid", {"B", "1"}}, {"confidence", 0.4}}}}});
+  ASSERT_EQ(r["structuredContent"]["ok_count"], 2) << r.dump();
+  int verified = 0, unverified = 0;
+  for (const auto* e : rig.doc.elements(model::Category::Column)) {
+    EXPECT_EQ(e->provenance.evidence.at(0).quote, "C1 800x800");
+    (e->provenance.status == model::Status::Verified ? verified : unverified)++;
+  }
+  EXPECT_EQ(verified, 1);
+  EXPECT_EQ(unverified, 1);  // its own 0.4 wins over the call's 0.9
+}
