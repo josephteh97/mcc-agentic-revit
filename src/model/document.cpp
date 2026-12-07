@@ -102,6 +102,8 @@ void Document::validate(const ElementData& data) const {
                    need_type(w.type, Category::Wall);
                    need_level(w.base_level);
                    need_level(w.top_level);
+                   if (find_level(w.top_level)->elevation <= find_level(w.base_level)->elevation)
+                     throw ModelError("wall top level must be above its base level");
                    if (w.start == w.end) throw ModelError("wall has zero length");
                  },
              },
@@ -143,7 +145,8 @@ void Document::update(ElementId id, ElementData data, Provenance prov) {
   if (!e) throw ModelError(std::format("element {} does not exist", id));
   if (e->data.index() != data.index())
     throw ModelError(std::format("element {} is a {}; its category cannot change", id, to_string(e->category())));
-  validate(data);
+  // Unchanged data is not re-checked: an element left invalid by a level move must still be markable (status only).
+  if (data != e->data) validate(data);
   if (const auto* old_lv = std::get_if<Level>(&e->data)) {
     const auto& new_lv = std::get<Level>(data);
     if (new_lv.name != old_lv->name) {

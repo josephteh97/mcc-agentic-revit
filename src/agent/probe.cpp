@@ -107,4 +107,13 @@ CapabilityReport probe_capabilities(const VlmClient& client) {
   return done();
 }
 
+void apply_tool_mode_setting(CapabilityReport& r, const std::string& setting) {
+  ToolMode forced;
+  if (setting == "json") forced = ToolMode::StructuredJson;
+  else if (setting == "tool_calling") forced = ToolMode::ToolCalling;
+  else return;  // "auto" (or anything else): the probe decides
+  r.mode = forced;
+  r.notes.push_back(std::format("tool mode set to {} by agent.tool_mode", to_string(forced)));
+}
+
 }  // namespace mcc::agent

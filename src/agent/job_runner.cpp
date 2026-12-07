@@ -39,6 +39,32 @@ StoreyName split_storey(const std::string& name) {
   return {name, -1};
 }
 
+// One short, valid call for a build item: small models copy the shape they are shown, so show the compact one
+// (provenance once at the top, grid references, no per-element evidence or keys).
+std::string build_example(const WorkItem& item, const std::string& above) {
+  json el;
+  auto at = [](const char* v, const char* h) { return json{{"grid", {v, h}}}; };
+  const char* field = "columns";
+  if (item.category == "Column") {
+    el = {{"type", "<type name>"}, {"base_level", item.storey}, {"top_level", above}, {"at_grid", {"<grid>", "<grid>"}}};
+  } else if (item.category == "Wall") {
+    field = "walls";
+    el = {{"type", "<type name>"}, {"base_level", item.storey}, {"top_level", above}, {"start", at("<grid>", "<grid>")}, {"end", at("<grid>", "<grid>")}};
+  } else if (item.category == "Beam") {
+    field = "beams";
+    el = {{"type", "<type name>"}, {"level", item.storey}, {"start", at("<grid>", "<grid>")}, {"end", at("<grid>", "<other grid>")}};
+  } else {
+    field = "slabs";
+    el = {{"type", "<type name>"}, {"level", item.storey},
+          {"boundary", {at("<grid>", "<grid>"), at("<grid>", "<grid>"), at("<grid>", "<grid>"), at("<grid>", "<grid>")}}};
+  }
+  json args = {{"step_id", item.key},
+               {"confidence", 0.8},
+               {"evidence", {{{"sheet_id", item.sheet_id}, {"quote", "<the text you read>"}}}},
+               {field, {el}}};
+  return args.dump();
+}
+
 }  // namespace
 
 JobRunner::JobRunner(mcp::McpServer& server, JobToolContext& tools_ctx, JobStore& store, const VlmClient* client,
@@ -400,7 +426,6 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
 
   const std::string digest = sheet_evidence(item);
   const std::string tool_name = item.category == "Column" ? "place_columns" : item.category == "Beam" ? "create_beams" : item.category == "Slab" ? "create_slabs" : "create_walls";
-  const std::string prefix = item.category == "Column" ? "col" : item.category == "Beam" ? "beam" : item.category == "Slab" ? "slab" : "wall";
   std::string where = vertical ? std::format("base level {} and top level {}", item.storey, above)
                                : std::format("level {} (top of {} at the level unless the drawing gives an offset)", item.storey, item.category == "Beam" ? "beam" : "slab");
   return std::format(
@@ -412,8 +437,9 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
       "Steps:\n"
       "1. Find the {} on {}{}. Sizes must come from figured text.\n"
       "2. define_type once for each new type (name verbatim from the drawing, e.g. 'C1 800x800').\n"
-      "3. Call {} with step_id \"{}\" on every call. At most 5 elements per call: make several calls. Give confidence and evidence ONCE per call (top-level \"confidence\" and \"evidence\", they apply to every element in it). Give each element a key like \"{}-{}-<grid or mark>\" and evidence "
-      "(sheet_id \"{}\", the quoted text, bbox). Use grid intersections (at_grid / {{\"grid\": [\"A\",\"1\"]}}) where the element sits on the grid.\n"
+      "3. Call {} with step_id \"{}\". At most 5 elements per call: make several calls, one or two per reply. Give confidence "
+      "and evidence ONCE per call, at the top level; elements carry only their own fields. Use grid intersections where "
+      "the element sits on the grid. Example (replace the <...>):\n{}\n"
       "4. Confidence below {:.2f} means Unverified; for anything you cannot establish call record_uncertainty with your best guess.\n"
       "5. When done, reply with a one-line summary: how many you built and what was unclear. If the sheet shows no {}, reply NONE: <why>.",
       item.key, item.title, plural(item.category), item.sheet_id, item.storey, where, grid_labels.empty() ? "(none)" : grid_labels,
@@ -424,8 +450,7 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
                        "or schedule, and crop_region at 200 DPI to read sizes and positions"
                      : ": start from the text above (it is already placed on the grid); search or crop only for what it leaves "
                        "unclear, and build as soon as you can",
-      tool_name, item.key, prefix,
-      item.storey, item.sheet_id, cfg_.confidence_threshold, plural(item.category));
+      tool_name, item.key, build_example(item, above), cfg_.confidence_threshold, plural(item.category));
 }
 
 std::string JobRunner::sheet_evidence(const WorkItem& item) {

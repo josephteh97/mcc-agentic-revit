@@ -4,7 +4,10 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
+#include <utility>
+#include <vector>
 
 #include "core/named_view.hpp"
 #include "core/utf8.hpp"
@@ -119,6 +122,18 @@ Vec2 grid_intersection(const Document& doc, const std::string& a, const std::str
   if (std::abs(den) < 1e-9) throw ModelError(std::format("grids '{}' and '{}' are parallel", a, b));
   double t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
   return {x1 + t * (x2 - x1), y1 + t * (y2 - y1)};
+}
+
+// at_grid as ["A","1"]; small models also write {"grid": ["A","1"]} or {"v": "A", "h": "1"}: take any two labels.
+std::pair<std::string, std::string> grid_pair(const json& g) {
+  const json* a = &g;
+  if (g.is_object() && g.contains("grid")) a = &g["grid"];
+  std::vector<std::string> labels;
+  if (a->is_array() || a->is_object())
+    for (const auto& v : *a)
+      if (v.is_string()) labels.push_back(v);
+  if (labels.size() != 2) throw ModelError("at_grid must name two grid lines, e.g. [\"A\", \"1\"]");
+  return {labels[0], labels[1]};
 }
 
 Vec2 resolve_point(const Document& doc, const json& p) {
@@ -291,20 +306,21 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                               {"top_level", str()},
                               {"x", num()},
                               {"y", num()},
-                              {"at_grid", {{"type", "array"}, {"items", {{"type", "string"}}}, {"minItems", 2}, {"maxItems", 2}}},
+                              {"at_grid", {{"type", {"array", "object"}}, {"description", "two grid labels, e.g. [\"A\", \"1\"]"}}},
                               {"rotation_deg", num()}},
                              {"type", "base_level", "top_level"})),
        [d, hooks](const json& a) {
          return ToolOutput{run_batch(*d, a, "columns", *hooks, [&](const json& it) {
            Vec2 pos;
-           if (it.contains("at_grid")) pos = grid_intersection(*d, it["at_grid"][0], it["at_grid"][1]);
-           else if (it.contains("x") && it.contains("y")) pos = {it["x"].get<double>(), it["y"].get<double>()};
+           std::optional<std::pair<std::string, std::string>> g;
+           if (it.contains("at_grid")) {
+             g = grid_pair(it["at_grid"]);
+             pos = grid_intersection(*d, g->first, g->second);
+           } else if (it.contains("x") && it.contains("y")) pos = {it["x"].get<double>(), it["y"].get<double>()};
            else throw ModelError("give either x and y, or at_grid");
            std::string base = it["base_level"];
-           std::string key = it.value("key", it.contains("at_grid")
-                                                 ? std::format("col:{}:{}/{}", base, it["at_grid"][0].get<std::string>(),
-                                                               it["at_grid"][1].get<std::string>())
-                                                 : std::format("col:{}:{},{}", base, fmt_mm(pos.x), fmt_mm(pos.y)));
+           std::string key = it.value("key", g ? std::format("col:{}:{}/{}", base, g->first, g->second)
+                                               : std::format("col:{}:{},{}", base, fmt_mm(pos.x), fmt_mm(pos.y)));
            return upsert(*d, key, Column{it["type"], base, it["top_level"], pos, it.value("rotation_deg", 0.0)}, provenance_from(it, hooks->confidence_threshold));
          })};
        }});

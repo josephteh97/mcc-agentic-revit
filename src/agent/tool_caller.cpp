@@ -1,6 +1,8 @@
 #include "agent/tool_caller.hpp"
 
+#include <algorithm>
 #include <format>
+#include <set>
 #include <stdexcept>
 
 #include "mcp/json_schema.hpp"
@@ -47,6 +49,38 @@ std::size_t object_end(const std::string& s, std::size_t b) {
 }
 
 }  // namespace
+
+// {a, b?: [ {c, d?} ]} — names, optional marks and nesting; types only for leaves that need them.
+std::string ToolCaller::schema_signature(const json& s, int depth) {
+  if (!s.is_object()) return "any";
+  if (s.contains("enum")) {
+    std::string out;
+    for (const auto& v : s["enum"]) out += (out.empty() ? "" : "|") + (v.is_string() ? v.get<std::string>() : v.dump());
+    return out;
+  }
+  const json t = s.value("type", json{});
+  auto is = [&](const char* n) { return t == n || (t.is_array() && std::find(t.begin(), t.end(), n) != t.end()); };
+  if (s.contains("properties") && depth < 4) {
+    std::set<std::string> req;
+    for (const auto& r : s.value("required", json::array())) req.insert(r.get<std::string>());
+    std::string out = "{";
+    bool first = true;
+    for (const auto& [k, v] : s["properties"].items()) {
+      out += (first ? "" : ", ") + k + (req.contains(k) ? "" : "?");
+      first = false;
+      if (k == "evidence") continue;  // spelled out once, below the tool list
+      out += ": " + schema_signature(v, depth + 1);
+    }
+    return out + "}";
+  }
+  if (is("array") && s.contains("items")) {
+    if (is("object")) return s.value("description", "array|object");
+    return "[" + schema_signature(s["items"], depth + 1) + ", ...]";
+  }
+  if (is("array") && is("object")) return s.value("description", "array|object");
+  if (t.is_string()) return t.get<std::string>();
+  return "any";
+}
 
 std::vector<ToolCall> ToolCaller::tool_calls_in_text(const std::string& content, const json& mcp_tools) {
   std::vector<ToolCall> out;
@@ -108,10 +142,13 @@ std::string ToolCaller::json_mode_instructions(const json& mcp_tools) {
       "{\"action\": \"call_tools\", \"calls\": [{\"tool\": \"<name>\", \"arguments\": {...}}], \"note\": \"<why>\"}\n"
       "or give your final answer:\n"
       "{\"action\": \"final\", \"answer\": \"<text for the user>\"}\n"
-      "Arguments must match the tool's input schema exactly.\n\n## Tools\n";
+      "Arguments must match the tool's arguments exactly: use only the names listed (? = optional), no others. "
+      "Keep replies short: one or two calls each.\n\n## Tools\n";
   for (const auto& t : mcp_tools)
-    out += std::format("- {}: {}\n  input schema: {}\n", t.value("name", ""), t.value("description", ""),
-                       t.value("inputSchema", json::object()).dump());
+    out += std::format("- {}: {}\n  arguments: {}\n", t.value("name", ""), t.value("description", ""),
+                       schema_signature(t.value("inputSchema", json::object())));
+  out += "\nevidence (where a tool takes it) is [{\"sheet_id\": \"<sheet>\", \"quote\": \"<text on the sheet>\"}]; "
+         "give it once per call, at the top level, not per element.\n";
   return out;
 }
 

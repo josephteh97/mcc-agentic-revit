@@ -29,6 +29,14 @@ The agent SHALL run a loop that sends the conversation, the available tools and 
 - **WHEN** the VLM writes a call to an offered tool into its reply text instead of making the call
 - **THEN** the agent runs it as a tool call (validated like any other)
 
+#### Scenario: Tool mode set in config
+- **WHEN** `agent.tool_mode` is `json` or `tool_calling`
+- **THEN** that mode is used whatever the startup probe found, and the probe notes say so; `auto` keeps the probe's choice
+
+#### Scenario: Compact tool list and example call
+- **WHEN** the agent runs in structured-JSON mode, or starts a build work item
+- **THEN** tools are listed by their argument names (`{a, b?: [{c}, ...]}`), not full schemas, and the build item shows one example call with confidence and evidence once at the top level
+
 #### Scenario: Reply cut off at the turn cap
 - **WHEN** a model turn reaches the configured token cap (`agent.max_tokens_per_turn`)
 - **THEN** the agent runs the tool calls completed before the cut, drops the one cut mid-way, and tells the model to continue in shorter replies; a cut-off reply with no complete call counts as an invalid reply

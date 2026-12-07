@@ -231,6 +231,23 @@ std::vector<LevelFact> extract_levels(const std::string& text) {
   return out;
 }
 
+std::vector<std::int64_t> elements_not_above_base(mcp::McpServer& server) {
+  std::map<std::string, double> elev;
+  json lq = server.call_tool("query_elements", {{"category", "Level"}, {"limit", 2000}});
+  for (const auto& e : lq.value("structuredContent", json::object()).value("elements", json::array()))
+    elev[e["data"].value("name", "")] = e["data"].value("elevation", 0.0);
+  std::vector<std::int64_t> bad;
+  for (const char* cat : {"Column", "Wall"}) {
+    json q = server.call_tool("query_elements", {{"category", cat}, {"limit", 2000}});
+    for (const auto& e : q.value("structuredContent", json::object()).value("elements", json::array())) {
+      const json d = e.value("data", json::object());
+      auto b = elev.find(d.value("base_level", "")), t = elev.find(d.value("top_level", ""));
+      if (b != elev.end() && t != elev.end() && t->second <= b->second) bad.push_back(e.value("id", std::int64_t(0)));
+    }
+  }
+  return bad;
+}
+
 std::string create_stated_levels(mcp::McpServer& server, const std::vector<LevelFact>& facts, const std::string& step, const std::string& quote) {
   if (facts.empty()) return {};
   // Levels that already exist (e.g. built on an assumed elevation because the drawings did not give it)
@@ -277,6 +294,18 @@ std::string create_stated_levels(mcp::McpServer& server, const std::vector<Level
   if (!created.empty()) s += "created levels " + created;
   if (!moved.empty()) s += (s.empty() ? "" : "; ") + std::string("corrected levels ") + moved;
   if (s.empty()) s = "the levels you gave already exist";
+  if (!updates.empty()) {
+    // A moved level can leave a column or wall reaching down to its "top" (built on an old guess): flag them.
+    std::vector<std::int64_t> bad = elements_not_above_base(server);
+    if (!bad.empty()) {
+      json marks = json::array();
+      for (auto id : bad) marks.push_back({{"element_id", id}, {"status", "Unverified"}});
+      run("set_properties", "updates", marks);
+      s += std::format("; {} element(s) now have a top level at or below their base level (ids {}): marked Unverified, "
+                       "please give their top level",
+                       bad.size(), json(bad).dump());
+    }
+  }
   if (!errors.empty()) s += " (" + errors + ")";
   return s;
 }

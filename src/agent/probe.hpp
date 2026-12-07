@@ -33,6 +33,11 @@ struct CapabilityReport {
 // Runs the checks in order; a failure is recorded, never thrown.
 CapabilityReport probe_capabilities(const VlmClient& client);
 
+// The agent.tool_mode setting: "auto" keeps the probe's choice; "json" / "tool_calling" force a mode (a note says so).
+// Forcing "json" suits small models that cut native calls off at the turn cap: a cut-off native call comes back
+// empty, while the complete calls of a cut-off JSON reply can still run.
+void apply_tool_mode_setting(CapabilityReport& r, const std::string& setting);
+
 // The image used by the vision check: a solid blue square on white (PNG bytes).
 std::string probe_image_png();
 

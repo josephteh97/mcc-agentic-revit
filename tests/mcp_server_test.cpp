@@ -74,6 +74,27 @@ TEST_F(Fixture, SchemaViolationIsToolErrorAndModelUnchanged) {
   EXPECT_TRUE(call(server, "create_levels", {{"levels", {{{"name", "L9"}, {"elevation", 1}, {"bogus", 1}}}}})["isError"]);
 }
 
+TEST_F(Fixture, AtGridAcceptsTheShapesSmallModelsWrite) {
+  // Live run, Gemma-SEA-LION 4B: "at_grid: expected array, got object".
+  json r = call(server, "place_columns",
+                {{"step_id", "s-grid"},
+                 {"columns", {{{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"at_grid", {"A", "1"}}},
+                              {{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"at_grid", {{"grid", {"B", "1"}}}}},
+                              {{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"at_grid", {{"v", "C"}, {"h", "1"}}}}}}});
+  EXPECT_FALSE(r["isError"]);
+  EXPECT_EQ(r["structuredContent"]["ok_count"], 3) << r.dump();
+  json bad = call(server, "place_columns",
+                  {{"columns", {{{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"at_grid", {{"v", "C"}}}}}}});
+  EXPECT_EQ(bad["structuredContent"]["error_count"], 1);
+}
+
+TEST_F(Fixture, WallTopMustBeAboveItsBase) {
+  json r = call(server, "create_walls",
+                {{"walls", {{{"type", "W1 300"}, {"base_level", "L2"}, {"top_level", "L1"}, {"start", {0, 0}}, {"end", {3000, 0}}}}}});
+  EXPECT_EQ(r["structuredContent"]["error_count"], 1);
+  EXPECT_NE(r.dump().find("top level must be above"), std::string::npos) << r.dump();
+}
+
 TEST_F(Fixture, BatchPlacementReportsPerItemErrors) {
   json r = call(server, "place_columns",
                 {{"step_id", "L1-extra"},

@@ -227,6 +227,19 @@ TEST(ToolCaller, ReplyCutOffAtTheTokenCapIsInvalid) {
   EXPECT_NE(srv.requests[1]["messages"].dump().find("cut off at 256 tokens"), std::string::npos);
 }
 
+TEST(ToolCaller, JsonModeListsCompactArguments) {
+  json tools = json::parse(R"([{"name": "create_walls", "description": "Walls.", "inputSchema": {
+      "type": "object", "required": ["walls"], "additionalProperties": false,
+      "properties": {
+        "walls": {"type": "array", "items": {"type": "object", "required": ["type"],
+                  "properties": {"type": {"type": "string"}, "evidence": {"type": "array"}}}},
+        "status": {"type": "string", "enum": ["Verified", "Unverified"]}}}}])");
+  const std::string s = ToolCaller::json_mode_instructions(tools);
+  EXPECT_NE(s.find("arguments: {status?: Verified|Unverified, walls: [{evidence?, type: string}, ...]}"), std::string::npos) << s;
+  EXPECT_EQ(s.find("additionalProperties"), std::string::npos);
+  EXPECT_NE(s.find("once per call"), std::string::npos);
+}
+
 TEST(ToolCaller, CallsFinishedBeforeTheCutStillRun) {
   // Live run, Gemma-SEA-LION 4B: correct place_columns calls, several per turn, the last cut off at the cap.
   const std::string cut =

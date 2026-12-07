@@ -371,6 +371,25 @@ TEST(JobRunner, MissingLevelsAreAssumedAskedForOnceAndTheBuildContinues) {
   EXPECT_EQ(q.value("count", -1), 0);
 }
 
+TEST(JobRunner, LevelMovedAboveAWallTopFlagsTheWall) {
+  // Live run, Gemma: a wall L2 -> RF built while L2 was a guess at 550 mm and RF at 875; the answer moved L2 to 4500.
+  Rig rig("mcc_job_inverted.mccbim");
+  rig.server.call_tool("create_levels", {{"step_id", "levels"},
+                                         {"levels", json::array({{{"name", "L7"}, {"elevation", 30000}, {"confidence", 0.3}},
+                                                                 {{"name", "L8"}, {"elevation", 30500}, {"confidence", 0.3}}})}});
+  rig.server.call_tool("define_type", {{"types", json::array({{{"name", "W9 200"}, {"category", "Wall"}, {"profile", {{"kind", "thickness"}, {"thickness", 200}}}}})}});
+  json w = rig.server.call_tool("create_walls", {{"step_id", "walls"}, {"confidence", 0.9}, {"evidence", json::array({{{"sheet_id", "S"}, {"quote", "RC WALL"}}})},
+                                                 {"walls", json::array({{{"type", "W9 200"}, {"base_level", "L7"}, {"top_level", "L8"}, {"start", {0, 0}}, {"end", {3000, 0}}}})}});
+  ASSERT_EQ(w["structuredContent"]["ok_count"], 1) << w.dump();
+  const auto wall_id = w["structuredContent"]["results"][0]["element_id"].get<std::int64_t>();
+  EXPECT_TRUE(elements_not_above_base(rig.server).empty());
+
+  std::string done = create_stated_levels(rig.server, extract_levels("L7 is at 34500 mm"), "lesson-1", "L7 is at 34500 mm");
+  EXPECT_NE(done.find("top level at or below their base"), std::string::npos) << done;
+  EXPECT_EQ(elements_not_above_base(rig.server), std::vector<std::int64_t>{wall_id});
+  EXPECT_EQ(rig.doc.find(wall_id)->provenance.status, model::Status::Unverified);
+}
+
 TEST(JobRunner, CannotAnswerKeepsTheGuessAsAssumed) {
   Rig rig("mcc_job_assumed.mccbim");
   rig.server.call_tool("create_levels", {{"step_id", "levels"},

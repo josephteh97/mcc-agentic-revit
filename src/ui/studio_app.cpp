@@ -374,7 +374,8 @@ void StudioApp::probe_agent_async() {
   if (probe_thread_.joinable()) probe_thread_.join();
   probing_ = true;
   log("Probing agent model " + vlm_cfg_.model + " at " + vlm_cfg_.base_url + " ...");
-  probe_thread_ = std::thread([this, cfg = vlm_cfg_]() mutable {
+  std::string tool_mode = config_.get<std::string>("/agent/tool_mode"_json_pointer, "auto");
+  probe_thread_ = std::thread([this, cfg = vlm_cfg_, tool_mode]() mutable {
     agent::CapabilityReport report;
     std::string ctx_note;
     try {
@@ -390,6 +391,7 @@ void StudioApp::probe_agent_async() {
       report.model = cfg.model;
       report.notes.push_back(ex.what());
     }
+    agent::apply_tool_mode_setting(report, tool_mode);
     try {
       dispatcher_.call_sync([&] {
         capabilities_ = report;

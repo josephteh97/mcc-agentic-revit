@@ -41,6 +41,8 @@ class ToolCaller {
 
   // Text added to the system prompt in StructuredJson mode: the reply format and the tool list.
   static std::string json_mode_instructions(const nlohmann::json& mcp_tools);
+  // A short, readable form of a tool's input schema for the model: {a, b?: [{c, d?}, ...]}.
+  static std::string schema_signature(const nlohmann::json& schema, int depth = 0);
 
   // Validates one call against the MCP tool list. Returns an error message, or empty when valid.
   static std::string validate_call(const ToolCall& call, const nlohmann::json& mcp_tools);

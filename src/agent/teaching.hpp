@@ -108,6 +108,8 @@ bool is_cannot_answer(const std::string& answer);
 // `step`). Returns how many elements were marked. Resolving the ledger entry is the caller's job.
 int mark_assumed(mcp::McpServer& server, const nlohmann::json& element_ids, const std::string& step);
 // Creates the stated levels (Verified, evidence = the user's words) in step `step`. Returns a description.
+// Columns and walls whose top level is at or below their base level (e.g. after a level was moved).
+std::vector<std::int64_t> elements_not_above_base(mcp::McpServer& server);
 std::string create_stated_levels(mcp::McpServer& server, const std::vector<LevelFact>& facts, const std::string& step, const std::string& quote);
 
 // Prompt lines for the lessons and dictionary entries relevant to `context` (most used first), and the

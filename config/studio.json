@@ -11,7 +11,8 @@
     "confidence_threshold": 0.7,
     "assumed_storey_height_mm": 4000,
     "max_tool_steps_per_item": 12,
-    "max_tokens_per_turn": 1024
+    "max_tokens_per_turn": 1024,
+    "tool_mode": "json"
   },
   "mcp": {
     "pipe_name": "\\\\.\\pipe\\mcc-bim-studio-mcp"
