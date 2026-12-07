@@ -215,9 +215,21 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
   reply now **runs the calls completed before the cut** and tells the model to continue (only a reply with no
   complete call is invalid).
 - Rerun 3 also showed the start-up probe can fail at random (phase 2 ran in StructuredJson mode); both modes work.
+- **Rerun 4 (cut-off salvage, 60 + 26 min): first frame element.** Result: 4 done, 3 skipped, 3 uncertain;
+  model 3 levels, 11 grid lines, **1 wall** (Unverified). Gemma created L2 550 / RF 875 with no evidence → stored
+  **Unverified** (gap 1 works); the answer corrected L2 → 4500 and added L3 9000. The wall self-check raised a
+  plausible "missing wall" question. Still open:
+  - In native tool mode a cut-off tool call comes back from Ollama as **empty content and no calls** (`0 chars`), so
+    nothing can be salvaged; salvage only helps in StructuredJson mode or when calls are written as text.
+  - Columns: `at_grid` given as an object; slabs: `memory_ids` on a type; beams: an invented `{"tool_call": ...}`
+    wrapper, start = end, evidence repeated per beam (the first beam alone passes 1024 tokens).
+  - The wall's top level is RF (875 mm), now **below** its base L2 (4500 mm) after the correction: nothing checks
+    top > base after levels move, and the stale RF level is left in place.
 
 ## Next
 
-- Rerun 4 of Gemma on MRS with cut-off salvage (results to be added).
+- Gemma 4B on CPU builds levels, grid and a wall, not yet the frame. Options: force StructuredJson mode for it
+  (cut-off salvage works there), a compact build-tool schema (fewer fields per element), and a check for
+  elements whose top level is not above their base after levels change.
 - Group 11: end-to-end validation (CR301 eval set, SEA-LION run, 11.5 on a real model).
 - Task 0.4 still needs the user's OK.
