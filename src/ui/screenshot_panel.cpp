@@ -161,7 +161,11 @@ void StudioApp::handle_drops() {
       post_chat("system", "Only PNG and JPG images can be attached (" + p.filename().string() + ").");
     }
   }
-  if (!pdfs.empty()) add_drawings(pdfs);
+  if (!pdfs.empty() && np_.open) {  // dropped on the New Project window: they go into the new project
+    for (auto& p : pdfs) np_.drawings.push_back(std::move(p));
+  } else if (!pdfs.empty()) {
+    add_drawings(pdfs);
+  }
 }
 
 void StudioApp::paste_image() {

@@ -1,6 +1,7 @@
 // MCC BIM Studio entry point.
 //   MccBimStudio.exe [project.mccbim] [--demo] [--drawing file.pdf]... [--detect-grids] [--pipe PIPE_NAME]
-//                    [--model OLLAMA_MODEL] [--no-agent]
+//                    [--model OLLAMA_MODEL] [--no-agent] [--new-project]
+//   (started with no arguments, e.g. from the desktop shortcut, it opens the New Project window)
 //   MccBimStudio.exe [project.mccbim] [--demo] --snapshot out.png [--level L2] [--plan | --view front] [--size 1600x1000]
 //   MccBimStudio.exe --probe [--model OLLAMA_MODEL]      (prints the VLM capability report as JSON)
 #include <cstdio>
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
     else if (a == "--pipe") { std::string v = next(); opts.pipe_name.assign(v.begin(), v.end()); }  // ASCII pipe names
     else if (a == "--model") opts.model_override = next();
     else if (a == "--no-agent") opts.probe_agent = false;
+    else if (a == "--new-project") opts.new_project_window = true;
     else if (a == "--probe") probe_only = true;
     else if (a == "--build") opts.build = true;
     else if (a == "--ask") opts.ask = next();
@@ -68,6 +70,7 @@ int main(int argc, char** argv) {
     else if (!a.starts_with("--")) opts.project = a;
     else { spdlog::error("unknown option {}", a); return 64; }
   }
+  if (argc == 1) opts.new_project_window = true;  // a plain start: offer to start a project
   if (opts.snapshot && opts.snapshot->output.empty()) {
     spdlog::error("--level/--plan/--view/--size need --snapshot PATH");
     return 64;

@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "agent/probe.hpp"
+#include "core/project_path.hpp"
 #include "agent/prompts.hpp"
 #include "agent/tool_caller.hpp"
 #include "agent/vlm_client.hpp"
@@ -259,4 +260,23 @@ TEST(ToolCaller, CallsFinishedBeforeTheCutStillRun) {
   EXPECT_EQ(a.calls[0].arguments["columns"][0]["at_grid"][0], "1");
   caller.record_results(history, a, {"placed 1 column"});
   EXPECT_NE(history.back().content.find("only the 1 complete tool call(s) before the cut ran"), std::string::npos);
+}
+
+TEST(Probe, ToolModePerModel) {
+  EXPECT_EQ(mcc::agent::tool_mode_for(json("json"), "any"), "json");
+  json m = {{"aisingapore/Gemma-SEA-LION-v4-4B-VL:q8_0", "json"}, {"*", "auto"}};
+  EXPECT_EQ(mcc::agent::tool_mode_for(m, "aisingapore/Gemma-SEA-LION-v4-4B-VL:q8_0"), "json");
+  EXPECT_EQ(mcc::agent::tool_mode_for(m, "aisingapore/Qwen-SEA-LION-v4.5-27B-IT:q6_k"), "auto");
+  EXPECT_EQ(mcc::agent::tool_mode_for(json::object({{"x", "json"}}), "y"), "auto");
+  EXPECT_EQ(mcc::agent::tool_mode_for(nullptr, "y"), "auto");
+}
+
+TEST(NewProject, SafeNameAndPath) {
+  using mcc::core::safe_project_name;
+  EXPECT_EQ(safe_project_name("MRS level 2"), "MRS level 2");
+  EXPECT_EQ(safe_project_name("  a/b:c?.mccbim "), "a-b-c-");
+  EXPECT_EQ(safe_project_name(" ... "), "");
+  auto p = mcc::core::project_path_for("C:/projects", "Tower A");
+  EXPECT_EQ(p.filename().string(), "Tower A.mccbim");
+  EXPECT_TRUE(mcc::core::project_path_for("C:/projects", "  ").empty());
 }

@@ -49,6 +49,8 @@ constexpr const char* kUncertain = "Uncertainties";
 constexpr const char* kMemory = "Memory";
 constexpr const char* kLog = "Log";
 
+}  // namespace
+
 std::optional<fs::path> file_dialog(bool save) {
   wchar_t buf[MAX_PATH] = L"";
   OPENFILENAMEW ofn{};
@@ -80,6 +82,8 @@ std::vector<fs::path> pdf_dialog() {
   for (std::size_t i = 1; i < parts.size(); ++i) out.push_back(fs::path(parts[0]) / parts[i]);
   return out;
 }
+
+namespace {
 
 const char* level_of(const model::Element& e) {
   if (auto* c = std::get_if<model::Column>(&e.data)) return c->base_level.c_str();
@@ -221,6 +225,7 @@ int StudioApp::run(const Options& opts) {
     start_view_ = opts.start_view;
     if (opts.detect_grids && !drawings_.sheets.sheets().empty()) detect_grids_async(drawings_.sheets.sheets().front().id);
     if (opts.export_rvt) export_rvt_async(*opts.export_rvt);
+    if (opts.new_project_window) open_new_project_window();
     while (!glfwWindowShouldClose(window_)) frame();
   }
   shutdown();
@@ -374,7 +379,7 @@ void StudioApp::probe_agent_async() {
   if (probe_thread_.joinable()) probe_thread_.join();
   probing_ = true;
   log("Probing agent model " + vlm_cfg_.model + " at " + vlm_cfg_.base_url + " ...");
-  std::string tool_mode = config_.get<std::string>("/agent/tool_mode"_json_pointer, "auto");
+  std::string tool_mode = agent::tool_mode_for(config_.raw.value("agent", nlohmann::json::object()).value("tool_mode", nlohmann::json("auto")), vlm_cfg_.model);
   probe_thread_ = std::thread([this, cfg = vlm_cfg_, tool_mode]() mutable {
     agent::CapabilityReport report;
     std::string ctx_note;
@@ -394,6 +399,11 @@ void StudioApp::probe_agent_async() {
     agent::apply_tool_mode_setting(report, tool_mode);
     try {
       dispatcher_.call_sync([&] {
+        if (cfg.model != vlm_cfg_.model) {  // the user picked another model while this one was being checked
+          log("Discarded the check of " + cfg.model + ": the model was changed to " + vlm_cfg_.model);
+          reprobe_ = true;
+          return 0;
+        }
         capabilities_ = report;
         vlm_cfg_.served_model = cfg.served_model;
         if (!ctx_note.empty()) log("  " + ctx_note);
@@ -602,6 +612,10 @@ void StudioApp::frame() {
   glfwPollEvents();
   dispatcher_.run_pending();  // MCP tool calls run here, on the model thread
   sync_scene();
+  if (reprobe_ && !probing_) {
+    reprobe_ = false;
+    probe_agent_async();
+  }
   if (build_on_start_ && !probing_ && capabilities_) {
     build_on_start_ = false;
     start_build(false);
@@ -685,6 +699,7 @@ void StudioApp::frame() {
   capture_drawing();
   draw_mark_editor();
   draw_attachment_viewer();
+  draw_new_project();
 
   ImGui::Render();
   int w, h;
@@ -730,6 +745,7 @@ void StudioApp::draw_menu() {
   if (!io.WantTextInput) {
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Z)) guarded(undo);
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Y)) guarded(redo);
+    if (ctrl && ImGui::IsKeyPressed(ImGuiKey_N)) guarded([&] { open_new_project_window(); });
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S)) guarded([&] {
       if (path_) save_project(*path_);
       else if (auto p = file_dialog(true)) save_project(*p);
@@ -738,7 +754,8 @@ void StudioApp::draw_menu() {
 
   if (!ImGui::BeginMainMenuBar()) return;
   if (ImGui::BeginMenu("File")) {
-    if (ImGui::MenuItem("New")) guarded([&] { new_project(); });
+    if (ImGui::MenuItem("New project...", "Ctrl+N")) guarded([&] { open_new_project_window(); });
+    if (ImGui::MenuItem("New (empty)")) guarded([&] { new_project(); });
     if (ImGui::MenuItem("Open...")) guarded([&] { if (auto p = file_dialog(false)) open_project(*p); });
     if (ImGui::MenuItem("Save", "Ctrl+S")) guarded([&] {
       if (path_) save_project(*path_);

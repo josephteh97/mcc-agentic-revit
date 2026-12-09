@@ -116,4 +116,12 @@ void apply_tool_mode_setting(CapabilityReport& r, const std::string& setting) {
   r.notes.push_back(std::format("tool mode set to {} by agent.tool_mode", to_string(forced)));
 }
 
+std::string tool_mode_for(const nlohmann::json& setting, const std::string& model) {
+  if (setting.is_string()) return setting.get<std::string>();
+  if (!setting.is_object()) return "auto";
+  if (auto it = setting.find(model); it != setting.end() && it->is_string()) return it->get<std::string>();
+  if (auto it = setting.find("*"); it != setting.end() && it->is_string()) return it->get<std::string>();
+  return "auto";
+}
+
 }  // namespace mcc::agent

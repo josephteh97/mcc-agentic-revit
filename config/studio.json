@@ -3,7 +3,7 @@
     "base_url": "http://localhost:11434/v1",
     "model": "aisingapore/Gemma-SEA-LION-v4-4B-VL:q8_0",
     "target_model": "aisingapore/Qwen-SEA-LION-v4.5-27B-IT:q6_k",
-    "timeout_s": 900,
+    "timeout_s": 3600,
     "num_ctx": 32768,
     "temperature": 0.2
   },
@@ -12,7 +12,10 @@
     "assumed_storey_height_mm": 4000,
     "max_tool_steps_per_item": 12,
     "max_tokens_per_turn": 1024,
-    "tool_mode": "json"
+    "tool_mode": {
+      "aisingapore/Gemma-SEA-LION-v4-4B-VL:q8_0": "json",
+      "*": "auto"
+    }
   },
   "mcp": {
     "pipe_name": "\\\\.\\pipe\\mcc-bim-studio-mcp"

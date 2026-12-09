@@ -32,7 +32,7 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 13 | Incomplete drawings: build on guesses, ask once, **Assumed** status (design D14) | done; head-to-head run 2026-12-04 |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **135 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+Tests: **137 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
 needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
@@ -254,6 +254,17 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
   - Some beams run diagonally across bays (an X between grids 2-3), which is not plausible framing.
   - The self-check reply needs JSON repair or a JSON-mode retry for this model.
   - 12 rounds is too few for a slow, careful model that reads a lot before building.
+
+### Easy start: New Project window (2026-12-09)
+
+- Double-click `Start MCC BIM Studio.cmd` (repo root): starts Ollama if it is not answering, then opens the studio
+  with the **New Project** window. `scripts/make-desktop-shortcut.ps1` puts a shortcut to it on the desktop.
+- The window (also File > New project..., Ctrl+N, and any start with no arguments): add PDFs (picker or drop),
+  name + folder (saved as `<folder>/<name>.mccbim`, never overwriting), choose the model (config `vlm.model` and
+  `vlm.target_model` as one-click choices, or any Ollama id), and "Create project and build".
+- `agent.tool_mode` is now per model: Gemma 4B keeps forced JSON, every other model (the 27B) uses the probe's
+  choice. `vlm.timeout_s` is 3600 so a slow 27B turn is not cut off.
+- Checked: the window renders (UI capture). Not yet clicked through by hand: Create with real drawings.
 
 ## Next
 

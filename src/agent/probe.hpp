@@ -38,6 +38,10 @@ CapabilityReport probe_capabilities(const VlmClient& client);
 // empty, while the complete calls of a cut-off JSON reply can still run.
 void apply_tool_mode_setting(CapabilityReport& r, const std::string& setting);
 
+// agent.tool_mode is either one mode for every model ("json") or a map from model id to mode with "*" for the
+// rest ({"aisingapore/Gemma...": "json", "*": "auto"}). Returns the mode for `model` ("auto" if none applies).
+std::string tool_mode_for(const nlohmann::json& setting, const std::string& model);
+
 // The image used by the vision check: a solid blue square on white (PNG bytes).
 std::string probe_image_png();
 

@@ -49,3 +49,18 @@ The progress panel SHALL show the queue counts per category and storey. The unce
 #### Scenario: Answer from the list
 - **WHEN** the user answers an uncertainty in the panel
 - **THEN** the answer is sent to the agent exactly as if it had been typed in chat
+
+### Requirement: New Project window
+The studio SHALL offer a New Project window (File > New project..., Ctrl+N, and on a plain start with no arguments) where the user adds the PDF drawings (picker or drag and drop), names the project and its folder, chooses the agent model, and creates the project, optionally starting the build at once. A `Start MCC BIM Studio.cmd` launcher at the repository root SHALL start Ollama if it is not answering and open the studio with this window.
+
+#### Scenario: Start a project from the window
+- **WHEN** the user adds drawings, keeps "Start building as soon as the project is created" ticked and presses Create project and build
+- **THEN** the project is saved as `<folder>/<name>.mccbim` (the name made safe for Windows), the drawings are attached, and the build job starts once the chosen model has been checked
+
+#### Scenario: Name already taken
+- **WHEN** a project with that name already exists in the folder
+- **THEN** nothing is overwritten and the window asks for another name
+
+#### Scenario: Another model chosen
+- **WHEN** the chosen model differs from the current one
+- **THEN** it is used for this session, the model check runs again for it (a check already running for the old model is discarded), and the tool mode comes from `agent.tool_mode`, which may name a mode per model with `*` for the rest

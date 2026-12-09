@@ -44,6 +44,10 @@ struct SnapshotRequest {
   int width = 1600, height = 1000;
 };
 
+// Windows file pickers (studio_app.cpp): a .mccbim to open or save, and PDF drawings (several at once).
+std::optional<std::filesystem::path> file_dialog(bool save);
+std::vector<std::filesystem::path> pdf_dialog();
+
 class StudioApp {
  public:
   struct Options {
@@ -55,6 +59,7 @@ class StudioApp {
     std::optional<SnapshotRequest> snapshot;       // render, write PNG and exit (hidden window)
     std::wstring pipe_name = mcp::kDefaultPipeName;  // MCP named pipe
     bool probe_agent = true;                       // run the VLM capability probe on start
+    bool new_project_window = false;               // show the New Project window on start
     std::optional<std::string> model_override;     // VLM model id instead of config/studio.json
     bool build = false;                            // start a build job once the model check is done
     std::optional<std::string> ask;                // send this chat question once the model check is done
@@ -182,6 +187,22 @@ class StudioApp {
   std::vector<agent::Uncertainty> open_cache_;
   double cache_time_ = -1;
   bool build_on_start_ = false;
+
+  // New Project window (new_project_panel.cpp): drawings, name, folder, model, build now
+  struct NewProjectForm {
+    bool open = false;
+    char name[128] = "";
+    char folder[1024] = "";
+    char model[256] = "";
+    std::vector<std::filesystem::path> drawings;
+    bool build_now = true;
+    std::string error;
+  };
+  NewProjectForm np_;
+  bool reprobe_ = false;  // check the model again once the running check ends (the model was changed)
+  void open_new_project_window();
+  void draw_new_project();
+  void create_new_project();
   std::optional<std::string> ask_on_start_;
   bool auto_confirm_ = false;
   bool resume_on_start_ = false;
