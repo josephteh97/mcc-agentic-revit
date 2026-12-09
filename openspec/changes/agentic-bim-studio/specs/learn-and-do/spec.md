@@ -101,3 +101,22 @@ At planning time the agent SHALL retrieve lessons that match the job's project, 
 #### Scenario: Disable a lesson
 - **WHEN** the user disables a lesson
 - **THEN** it is no longer retrieved for new jobs
+
+### Requirement: Memory retrieval
+The agent SHALL retrieve what the user has taught (lessons, dictionary entries and teaching summaries in scope for the project) by ranking: IDF-weighted keyword overlap with the task, plus cosine similarity of embeddings when an embedding model is configured and the memory holds enough items to need it. Item embeddings SHALL be computed once per text and cached in the memory store, with a bounded number computed per search. Prompt context SHALL hold the pinned items (untriggered lessons, triggers or terms found in the task) and the best-ranked items within a fixed character budget. The agent SHALL have a read-only `memory_search` tool that ranks on its query alone.
+
+#### Scenario: Taught item found without shared words
+- **WHEN** the user taught "construction joint: a dashed line where pours stop" and a task asks where the pour breaks, with embeddings available
+- **THEN** that entry is retrieved
+
+#### Scenario: Small memory stays fast
+- **WHEN** fewer items than `min_items_for_embeddings` (30) are in scope
+- **THEN** retrieval uses keywords only and makes no embedding calls
+
+#### Scenario: Prompt budget
+- **WHEN** many items match a task
+- **THEN** the lines added to the prompt stay within the budget (1600 characters by default), pinned items first
+
+#### Scenario: Nothing matches
+- **WHEN** `memory_search` finds nothing above its threshold
+- **THEN** it returns no matches and tells the model to say so rather than guess

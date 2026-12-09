@@ -32,7 +32,7 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 13 | Incomplete drawings: build on guesses, ask once, **Assumed** status (design D14) | done; head-to-head run 2026-12-04 |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **137 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+Tests: **139 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
 needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
@@ -265,6 +265,16 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
 - `agent.tool_mode` is now per model: Gemma 4B keeps forced JSON, every other model (the 27B) uses the probe's
   choice. `vlm.timeout_s` is 3600 so a slow 27B turn is not cut off.
 - Checked: the window renders (UI capture). Not yet clicked through by hand: Create with real drawings.
+
+### Memory retrieval (light RAG, 2026-12-09)
+
+- `MemoryStore::search` ranks everything taught in scope (lessons, dictionary, teaching summaries): IDF-weighted
+  keyword overlap with the task, plus bge-m3 cosine when the memory has 30+ items (below that, keywords only, so
+  the embedding model is never loaded next to the 27B for a small memory). Item vectors are cached in
+  `memory.sqlite` (`item_vectors`, keyed by text hash: an edited item is embedded again), at most 8 new per search.
+- Build items and chat questions get pinned items (untriggered lessons, triggers or terms found in the task) and
+  the 6 best-ranked, within 1600 characters. New read-only tool `memory_search` for the agent to look things up.
+- Desktop shortcut created (`MCC BIM Studio` on the desktop).
 
 ## Next
 

@@ -123,7 +123,8 @@ MemoryStore::MemoryStore(const fs::path& dir) : dir_(dir) {
       "CREATE TABLE IF NOT EXISTS dictionary (id INTEGER PRIMARY KEY AUTOINCREMENT, term TEXT NOT NULL, meaning TEXT NOT NULL,"
       "  rule TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '{}',"
       "  image_file TEXT NOT NULL DEFAULT '', phash INTEGER NOT NULL DEFAULT 0, embedding BLOB, enabled INTEGER NOT NULL DEFAULT 1,"
-      "  use_count INTEGER NOT NULL DEFAULT 0, summary_id INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT (datetime('now')));");
+      "  use_count INTEGER NOT NULL DEFAULT 0, summary_id INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT (datetime('now')));"
+      "CREATE TABLE IF NOT EXISTS item_vectors (key TEXT PRIMARY KEY, vec BLOB NOT NULL);");
 }
 
 MemoryStore::~MemoryStore() = default;
@@ -140,6 +141,7 @@ std::optional<std::string> MemoryStore::image_png(const DictEntry& e) const {
 }
 
 std::int64_t MemoryStore::add_summary(TeachingSummary s) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "INSERT INTO summaries(text, scope, project, lesson_ids, entry_ids) VALUES(?, ?, ?, ?, ?)");
   q.bind(1, s.text);
@@ -152,6 +154,7 @@ std::int64_t MemoryStore::add_summary(TeachingSummary s) {
 }
 
 std::int64_t MemoryStore::add_lesson(Lesson l) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "INSERT INTO lessons(scope, project, trigger, rule, example, enabled, summary_id) VALUES(?, ?, ?, ?, ?, ?, ?)");
   q.bind(1, l.scope);
@@ -166,6 +169,7 @@ std::int64_t MemoryStore::add_lesson(Lesson l) {
 }
 
 std::int64_t MemoryStore::add_entry(DictEntry e, const std::string& png) {
+  ++revision_;
   if (!png.empty()) {
     if (auto img = drawing::decode_png(png)) e.phash = drawing::ink_dhash(*img);
   }
@@ -198,6 +202,7 @@ std::int64_t MemoryStore::add_entry(DictEntry e, const std::string& png) {
 }
 
 void MemoryStore::link_summary(std::int64_t summary_id, const std::vector<std::int64_t>& lessons, const std::vector<std::int64_t>& entries) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "UPDATE summaries SET lesson_ids = ?, entry_ids = ? WHERE id = ?");
   q.bind(1, json(lessons).dump());
@@ -207,6 +212,7 @@ void MemoryStore::link_summary(std::int64_t summary_id, const std::vector<std::i
 }
 
 void MemoryStore::set_lesson_enabled(std::int64_t id, bool enabled) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "UPDATE lessons SET enabled = ? WHERE id = ?");
   q.bind(1, enabled ? 1 : 0);
@@ -215,6 +221,7 @@ void MemoryStore::set_lesson_enabled(std::int64_t id, bool enabled) {
 }
 
 void MemoryStore::update_lesson(const Lesson& l) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "UPDATE lessons SET scope = ?, trigger = ?, rule = ?, example = ? WHERE id = ?");
   q.bind(1, l.scope);
@@ -226,6 +233,7 @@ void MemoryStore::update_lesson(const Lesson& l) {
 }
 
 void MemoryStore::delete_lesson(std::int64_t id) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "DELETE FROM lessons WHERE id = ?");
   q.bind(1, id);
@@ -233,6 +241,7 @@ void MemoryStore::delete_lesson(std::int64_t id) {
 }
 
 void MemoryStore::set_entry_enabled(std::int64_t id, bool enabled) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "UPDATE dictionary SET enabled = ? WHERE id = ?");
   q.bind(1, enabled ? 1 : 0);
@@ -241,6 +250,7 @@ void MemoryStore::set_entry_enabled(std::int64_t id, bool enabled) {
 }
 
 void MemoryStore::update_entry_text(std::int64_t id, const std::string& term, const std::string& meaning, const std::string& rule) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "UPDATE dictionary SET term = ?, meaning = ?, rule = ?, embedding = NULL WHERE id = ?");
   q.bind(1, term);
@@ -251,6 +261,7 @@ void MemoryStore::update_entry_text(std::int64_t id, const std::string& term, co
 }
 
 void MemoryStore::delete_entry(std::int64_t id) {
+  ++revision_;
   std::string file;
   {
     std::lock_guard lk(mu_);
@@ -268,6 +279,7 @@ void MemoryStore::delete_entry(std::int64_t id) {
 }
 
 void MemoryStore::delete_summary(std::int64_t id) {
+  ++revision_;
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "DELETE FROM summaries WHERE id = ?");
   q.bind(1, id);
@@ -389,6 +401,180 @@ std::vector<DictMatch> MemoryStore::lookup_image(std::uint64_t phash, int max_di
   }
   std::sort(out.begin(), out.end(), [](const DictMatch& a, const DictMatch& b) { return a.hamming < b.hamming; });
   if (out.size() > limit) out.resize(limit);
+  return out;
+}
+
+// ---------------- retrieval ----------------
+
+std::vector<float> MemoryStore::cached_vector(const std::string& key) const {
+  {
+    std::lock_guard lk(vec_mu_);
+    if (auto it = vec_cache_.find(key); it != vec_cache_.end()) return it->second;
+  }
+  std::vector<float> v;
+  {
+    std::lock_guard lk(mu_);
+    SQLite::Statement q(*db_, "SELECT vec FROM item_vectors WHERE key = ?");
+    q.bind(1, key);
+    if (q.executeStep()) v = unblob(q.getColumn(0));
+  }
+  if (!v.empty()) {
+    std::lock_guard lk(vec_mu_);
+    vec_cache_[key] = v;
+  }
+  return v;
+}
+
+void MemoryStore::store_vector(const std::string& key, const std::vector<float>& v) const {
+  if (v.empty()) return;
+  {
+    std::lock_guard lk(mu_);
+    SQLite::Statement q(*db_, "INSERT OR REPLACE INTO item_vectors(key, vec) VALUES(?, ?)");
+    q.bind(1, key);
+    q.bind(2, v.data(), int(v.size() * sizeof(float)));
+    q.exec();
+  }
+  std::lock_guard lk(vec_mu_);
+  vec_cache_[key] = v;
+}
+
+namespace {
+
+struct Candidate {
+  MemoryHit hit;
+  std::string body;  // what is matched and embedded
+  int use_count = 0;
+};
+
+std::string text_key(char kind, std::int64_t id, const std::string& body) {
+  return std::format("{}{}:{:016x}", kind, id, std::hash<std::string>{}(body));
+}
+
+bool any_word_in(const std::string& words_of, const std::string& haystack_lower) {
+  for (const auto& w : words(words_of))
+    if (haystack_lower.find(w) != std::string::npos) return true;
+  return false;
+}
+
+}  // namespace
+
+std::vector<MemoryHit> MemoryStore::search(const std::string& project, const std::string& query, const std::string& context, const EmbedFn& embed,
+                                           const MemorySearchOptions& opts) const {
+  const std::string ctx = lower(query + "\n" + context);
+  std::vector<Candidate> items;
+  for (auto& l : lessons(true)) {
+    if (!in_scope(l.scope, l.project, project)) continue;
+    Candidate c;
+    c.hit.kind = 'L';
+    c.hit.id = l.id;
+    c.hit.text = std::format("L{}: {}{}", l.id, l.rule, l.example.empty() ? "" : " (e.g. " + l.example + ")");
+    c.body = l.rule + " " + l.trigger + " " + l.example;
+    c.use_count = l.use_count;
+    c.hit.pinned = (l.trigger.empty() && l.scope != "drawing_family") || (!l.trigger.empty() && any_word_in(l.trigger, ctx));
+    items.push_back(std::move(c));
+  }
+  for (auto& e : entries(true)) {
+    if (!in_scope(e.scope, e.project, project)) continue;
+    Candidate c;
+    c.hit.kind = 'M';
+    c.hit.id = e.id;
+    c.hit.text = std::format("M{}: '{}' means {}{}{}", e.id, e.term, e.meaning, e.rule.empty() ? "" : "; " + e.rule,
+                             e.image_file.empty() ? "" : " (example crop: memory_lookup_term)");
+    c.body = e.term + ": " + e.meaning + " " + e.rule;
+    c.use_count = e.use_count;
+    c.hit.pinned = !e.term.empty() && ctx.find(lower(e.term)) != std::string::npos;
+    items.push_back(std::move(c));
+  }
+  for (auto& sm : summaries()) {
+    if (!(sm.scope == "global" || sm.scope == "drawing_family" || sm.project == project)) continue;
+    Candidate c;
+    c.hit.kind = 'S';
+    c.hit.id = sm.id;
+    c.hit.text = std::format("S{}: {}", sm.id, sm.text.size() > 300 ? sm.text.substr(0, 300) + "..." : sm.text);
+    c.body = sm.text;
+    items.push_back(std::move(c));
+  }
+  if (items.empty()) return {};
+
+  // Keywords: IDF over the taught items; a word that appears everywhere says little.
+  std::map<std::string, int> df;
+  std::vector<std::set<std::string>> item_words;
+  for (const auto& c : items) {
+    item_words.push_back(words(c.body));
+    for (const auto& w : item_words.back()) ++df[w];
+  }
+  const double n = double(items.size());
+  auto idf = [&](const std::string& w) {
+    auto it = df.find(w);
+    return std::log(1.0 + (n + 1.0) / ((it == df.end() ? 0 : it->second) + 1.0));
+  };
+  const auto ctx_words = words(ctx);
+  const auto query_words = words(query);
+
+  // Embeddings: the query once, each item once ever (cached), a bounded number of new ones per search.
+  std::vector<float> qv;
+  if (embed && !query.empty() && items.size() >= opts.min_items_for_embeddings) {
+    const std::string qkey = text_key('Q', 0, query);
+    {
+      std::lock_guard lk(vec_mu_);
+      if (auto it = vec_cache_.find(qkey); it != vec_cache_.end()) qv = it->second;
+    }
+    if (qv.empty()) {
+      qv = embed(query);
+      std::lock_guard lk(vec_mu_);
+      if (!qv.empty()) vec_cache_[qkey] = qv;
+    }
+  }
+  int new_vectors = 0;
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto& c = items[i];
+    double sum = 0, hit_item = 0, hit_query = 0, sum_query = 0;
+    for (const auto& w : item_words[i]) {
+      sum += idf(w);
+      if (ctx_words.contains(w)) hit_item += idf(w);
+    }
+    for (const auto& w : query_words) {
+      sum_query += idf(w);
+      if (item_words[i].contains(w)) hit_query += idf(w);
+    }
+    double kw = std::max(sum > 0 ? hit_item / sum : 0.0, sum_query > 0 ? hit_query / sum_query : 0.0);
+    double score = kw;
+    if (!qv.empty()) {
+      const std::string key = text_key(c.hit.kind, c.hit.id, c.body);
+      std::vector<float> v = cached_vector(key);
+      if ((v.empty() || v.size() != qv.size()) && new_vectors < opts.max_new_embeddings) {
+        ++new_vectors;
+        v = embed(c.body);
+        store_vector(key, v);
+      }
+      if (v.size() == qv.size()) {
+        double sim = std::clamp((cosine(qv, v) - 0.35) / 0.4, 0.0, 1.0);  // unrelated text sits near 0.35 for bge-m3
+        score = 0.5 * kw + 0.5 * sim;
+      }
+    }
+    c.hit.score = std::round(score * 1000) / 1000;
+  }
+
+  std::vector<Candidate*> pinned, ranked;
+  for (auto& c : items) {
+    if (opts.pinned && c.hit.pinned) pinned.push_back(&c);
+    else if (c.hit.score >= opts.min_score) ranked.push_back(&c);
+  }
+  std::stable_sort(pinned.begin(), pinned.end(), [](const Candidate* a, const Candidate* b) { return a->use_count > b->use_count; });
+  std::stable_sort(ranked.begin(), ranked.end(), [](const Candidate* a, const Candidate* b) {
+    return a->hit.score != b->hit.score ? a->hit.score > b->hit.score : a->use_count > b->use_count;
+  });
+  if (ranked.size() > opts.limit) ranked.resize(opts.limit);
+  std::vector<MemoryHit> out;
+  std::size_t chars = 0;
+  for (auto* list : {&pinned, &ranked})
+    for (const Candidate* c : *list) {
+      if (chars + c->hit.text.size() > opts.max_chars) continue;  // keep the prompt small; a shorter one may still fit
+      chars += c->hit.text.size();
+      MemoryHit h = c->hit;
+      if (!opts.pinned) h.pinned = false;
+      out.push_back(std::move(h));
+    }
   return out;
 }
 

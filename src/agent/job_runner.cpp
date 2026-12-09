@@ -488,8 +488,8 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
   pc.lessons = cfg_.lessons;
   if (cfg_.memory) {
     // what the user has taught that bears on this item
-    std::string context = item.title + " " + item.category + " " + item.storey + " " + item.sheet_id + " " + instructions;
-    MemoryContext mc = memory_context(*cfg_.memory, cfg_.project_name, context);
+    const std::string query = item.title + " (" + item.category + ", storey " + item.storey + ")";
+    MemoryContext mc = memory_context(*cfg_.memory, cfg_.project_name, query, item.sheet_id + " " + instructions, cfg_.embed);
     pc.lessons.insert(pc.lessons.end(), mc.lines.begin(), mc.lines.end());
     if (!mc.lines.empty()) {
       cfg_.memory->note_used(mc.lesson_ids, mc.entry_ids);

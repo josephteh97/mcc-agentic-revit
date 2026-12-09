@@ -345,16 +345,13 @@ std::string ConfirmResult::text() const {
   return s;
 }
 
-MemoryContext memory_context(const MemoryStore& store, const std::string& project, const std::string& context) {
+MemoryContext memory_context(const MemoryStore& store, const std::string& project, const std::string& query, const std::string& context,
+                             const EmbedFn& embed) {
   MemoryContext mc;
-  for (const auto& l : store.relevant_lessons(project, context)) {
-    mc.lines.push_back(std::format("L{}: {}{}", l.id, l.rule, l.example.empty() ? "" : " (e.g. " + l.example + ")"));
-    mc.lesson_ids.push_back(l.id);
-  }
-  for (const auto& e : store.relevant_entries(project, context)) {
-    mc.lines.push_back(std::format("M{}: '{}' means {}{}{}", e.id, e.term, e.meaning, e.rule.empty() ? "" : "; " + e.rule,
-                                   e.image_file.empty() ? "" : " (example crop: memory_lookup_term)"));
-    mc.entry_ids.push_back(e.id);
+  for (const auto& h : store.search(project, query, context, embed)) {
+    mc.lines.push_back(h.text);
+    if (h.kind == 'L') mc.lesson_ids.push_back(h.id);
+    else if (h.kind == 'M') mc.entry_ids.push_back(h.id);
   }
   return mc;
 }

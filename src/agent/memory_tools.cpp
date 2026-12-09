@@ -78,6 +78,29 @@ void register_memory_tools(mcp::McpServer& server, MemoryToolContext& ctx_ref) {
                    },
                    /*model_thread=*/false});
 
+  server.add_tool({"memory_search",
+                   "Search everything the user has taught (lessons, dictionary of symbols and marks, teaching summaries) for "
+                   "what bears on a question, e.g. 'column sizes on level 2' or 'what does the hatched band mean'. Returns the "
+                   "best matches, most relevant first, as short lines (L = lesson, M = dictionary entry, S = summary).",
+                   {{"type", "object"},
+                    {"properties", {{"query", {{"type", "string"}, {"minLength", 1}}}, {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 10}}}}},
+                    {"required", {"query"}},
+                    {"additionalProperties", false}},
+                   [ctx](const json& a) {
+                     Snapshot s = snap(ctx);
+                     if (!s.store) throw ToolError("memory is not available");
+                     MemorySearchOptions o;
+                     o.limit = a.value("limit", 5);
+                     o.pinned = false;  // ranked on the query alone
+                     o.min_score = 0.25;
+                     json arr = json::array();
+                     for (const auto& h : s.store->search(s.project, a["query"].get<std::string>(), {}, s.embed, o))
+                       arr.push_back({{"ref", std::format("{}{}", h.kind, h.id)}, {"text", h.text}, {"score", h.score}});
+                     return ToolOutput{{{"query", a["query"]}, {"matches", arr}, {"count", arr.size()},
+                                        {"note", arr.empty() ? "nothing taught matches: say so rather than guess" : ""}}};
+                   },
+                   /*model_thread=*/false});
+
   server.add_tool({"memory_lookup_image",
                    "Check whether a region of a sheet looks like a symbol the user has taught before. Give the sheet and the "
                    "bbox (sheet points) around ONE symbol or mark. Returns stored entries whose crop looks alike (nearest "

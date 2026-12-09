@@ -29,6 +29,7 @@ struct RunnerConfig {
   std::string project_name;
   std::vector<std::string> lessons;  // injected into every system prompt (learn-and-do)
   MemoryStore* memory = nullptr;     // lessons + dictionary entries relevant to each item are added too
+  EmbedFn embed;                     // text -> vector for memory retrieval (empty: keywords only)
   // Incomplete drawings (design D14): a level the drawings do not give is built at this storey height
   // (Unverified, with a question) so the rest of the storey can still be built.
   double assumed_storey_height_mm = 4000;

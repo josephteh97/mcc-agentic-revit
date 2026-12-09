@@ -502,3 +502,82 @@ TEST(Teaching, BuildAgentCannotWriteMemoryDirectly) {
   for (const auto& t : loop.tools_for(Purpose::Answer)) lookup = lookup || t["name"] == "memory_lookup_image";
   EXPECT_TRUE(lookup);
 }
+
+TEST(MemorySearch, PinnedRankedSemanticAndCached) {
+  MemoryStore m(fresh_dir("mcc_mem_search"));
+  auto always = m.add_lesson({.scope = "project", .project = "P1", .rule = "Type C1 is 800x800 on every level"});
+  auto beams = m.add_lesson({.scope = "global", .trigger = "beam schedule", .rule = "Beam sizes come from the beam schedule, width x depth"});
+  m.add_lesson({.scope = "project", .project = "P2", .rule = "other project's rule about beams"});
+  DictEntry cj;
+  cj.term = "construction joint";
+  cj.meaning = "a dashed line where pours stop";
+  cj.scope = "global";
+  auto joint = m.add_entry(cj, "");
+  TeachingSummary s;
+  s.text = "Levels on this project: L2 at 4500 mm, L3 at 9000 mm.";
+  s.scope = "project";
+  s.project = "P1";
+  auto sum = m.add_summary(s);
+
+  int calls = 0;
+  EmbedFn embed = [&](const std::string& t) -> std::vector<float> {  // three made-up concepts
+    ++calls;
+    std::string l = t;
+    std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if (l.find("joint") != std::string::npos || l.find("pour") != std::string::npos) return {1, 0, 0};
+    if (l.find("beam") != std::string::npos) return {0, 1, 0};
+    return {0, 0, 1};
+  };
+  auto refs = [](const std::vector<MemoryHit>& v) {
+    std::vector<std::string> out;
+    for (const auto& h : v) out.push_back(std::format("{}{}", h.kind, h.id));
+    return out;
+  };
+  auto has = [](const std::vector<std::string>& v, const std::string& r) { return std::find(v.begin(), v.end(), r) != v.end(); };
+
+  // keywords only: the untriggered project lesson is pinned; the beam lesson ranks on "beam sizes"; P2's rule never shows
+  auto k = refs(m.search("P1", "what beam sizes are used", {}, {}));
+  EXPECT_EQ(k.front(), std::format("L{}", always));
+  EXPECT_TRUE(has(k, std::format("L{}", beams)));
+  for (const auto& r : k) EXPECT_TRUE(r[0] != 'L' || r == std::format("L{}", always) || r == std::format("L{}", beams));
+
+  // a small memory uses keywords only: no embedding calls
+  m.search("P1", "where does the pour break", {}, embed);
+  EXPECT_EQ(calls, 0);
+
+  // no shared words: the embedding finds the construction joint; the levels summary ranks on its words
+  MemorySearchOptions emb;
+  emb.min_items_for_embeddings = 0;
+  auto sem = refs(m.search("P1", "where does the pour break", {}, embed, emb));
+  EXPECT_TRUE(has(sem, std::format("M{}", joint)));
+  EXPECT_FALSE(has(sem, std::format("L{}", beams)));
+  EXPECT_TRUE(has(refs(m.search("P1", "L3 levels elevation", {}, {})), std::format("S{}", sum)));
+
+  // item vectors are cached: the same search again embeds nothing new
+  int before = calls;
+  m.search("P1", "where does the pour break", {}, embed, emb);
+  EXPECT_EQ(calls, before);
+
+  // the prompt budget holds
+  MemorySearchOptions tight = emb;
+  tight.max_chars = 40;
+  std::size_t chars = 0;
+  for (const auto& h : m.search("P1", "beam schedule construction joint levels", {}, embed, tight)) chars += h.text.size();
+  EXPECT_LE(chars, 40u);
+}
+
+TEST(MemorySearch, ToolRanksOnTheQueryAlone) {
+  MemoryStore m(fresh_dir("mcc_mem_tool"));
+  m.add_lesson({.scope = "project", .project = "P1", .rule = "Type C1 is 800x800 on every level"});
+  auto beams = m.add_lesson({.scope = "project", .project = "P1", .trigger = "beam", .rule = "Beam B1 is 300x600"});
+  mcp::McpServer server{"t", "1"};
+  MemoryToolContext ctx;
+  ctx.store = &m;
+  ctx.project = "P1";
+  register_memory_tools(server, ctx);
+  json r = server.call_tool("memory_search", {{"query", "beam B1 size"}});
+  auto matches = r["structuredContent"]["matches"];
+  ASSERT_FALSE(matches.empty()) << r.dump();
+  EXPECT_EQ(matches[0]["ref"], std::format("L{}", beams));  // not the pinned C1 rule first
+  EXPECT_TRUE(server.call_tool("memory_search", {{"query", "staircase handrail"}})["structuredContent"]["matches"].empty());
+}

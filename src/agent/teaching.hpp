@@ -112,12 +112,15 @@ int mark_assumed(mcp::McpServer& server, const nlohmann::json& element_ids, cons
 std::vector<std::int64_t> elements_not_above_base(mcp::McpServer& server);
 std::string create_stated_levels(mcp::McpServer& server, const std::vector<LevelFact>& facts, const std::string& step, const std::string& quote);
 
-// Prompt lines for the lessons and dictionary entries relevant to `context` (most used first), and the
-// ids, so callers can record use. Lines are prefixed L<id> / M<id>.
+// Prompt lines for what the user taught that bears on the task (MemoryStore::search: pinned items, then
+// the best-ranked lessons, dictionary entries and summaries within a small budget), and the ids, so callers
+// can record use. `query` is the short task ("Build L2 columns"), `context` the longer text around it.
+// Lines are prefixed L<id> / M<id> / S<id>.
 struct MemoryContext {
   std::vector<std::string> lines;
   std::vector<std::int64_t> lesson_ids, entry_ids;
 };
-MemoryContext memory_context(const MemoryStore& store, const std::string& project, const std::string& context);
+MemoryContext memory_context(const MemoryStore& store, const std::string& project, const std::string& query,
+                             const std::string& context = {}, const EmbedFn& embed = {});
 
 }  // namespace mcc::agent

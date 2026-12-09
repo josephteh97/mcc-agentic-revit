@@ -1,6 +1,7 @@
 #pragma once
 // MCP tools over the visual memory dictionary:
 //   memory_lookup_term   word / embedding search, returns entries with their stored crop images
+//   memory_search        ranked search over lessons, dictionary and summaries (keywords + embeddings)
 //   memory_lookup_image  hash a region of a sheet and return the nearest stored crops (the model then
 //                        compares the images side by side and decides)
 //   memory_add           add an entry directly — for an external MCP client acting for the user; the

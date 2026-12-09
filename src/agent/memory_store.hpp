@@ -2,7 +2,10 @@
 // Learn-and-do memory, shared across projects: lessons (rules the user taught), the visual dictionary
 // (drawing crops with their meaning), and the agent's teaching summaries. Nothing is written here until
 // the user has confirmed a summary. SQLite at data/memory/memory.sqlite; crop PNGs in data/memory/images/.
+#include <atomic>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -64,6 +67,28 @@ struct DictMatch {
   int hamming = -1;  // image search only
 };
 
+// One retrieved memory item for the agent: a lesson (L), a dictionary entry (M) or a teaching summary (S).
+struct MemoryHit {
+  char kind = 'L';
+  std::int64_t id = 0;
+  std::string text;      // the prompt line, prefixed L<id> / M<id> / S<id>
+  double score = 0;      // 0..1
+  bool pinned = false;   // applies whatever the query (untriggered lesson, trigger or term found in the context)
+};
+
+using EmbedFn = std::function<std::vector<float>(const std::string&)>;
+
+struct MemorySearchOptions {
+  std::size_t limit = 6;          // ranked hits (pinned items come on top of these, up to max_chars)
+  double min_score = 0.3;         // below this a ranked hit is left out
+  std::size_t max_chars = 1600;   // prompt budget for all lines together
+  int max_new_embeddings = 8;     // items embedded per search at most (the rest next time): bounded latency
+  bool pinned = true;             // include pinned items (prompt context); false for the memory_search tool
+  // Below this many items in scope, keywords alone rank them: no embedding calls at all, so a small memory
+  // never loads the embedding model next to a large agent model (on CPU that can push the agent out of RAM).
+  std::size_t min_items_for_embeddings = 30;
+};
+
 class MemoryStore {
  public:
   explicit MemoryStore(const std::filesystem::path& dir);  // creates dir/memory.sqlite and dir/images/
@@ -105,10 +130,23 @@ class MemoryStore {
   // Image search: entries whose crop hash is within max_distance bits of `phash`, nearest first.
   std::vector<DictMatch> lookup_image(std::uint64_t phash, int max_distance = 12, std::size_t limit = 5) const;
 
+  // Retrieval over everything taught (lessons, dictionary, summaries) in scope for `project`. Ranked by
+  // keywords (IDF-weighted word overlap with `query` and `context`) and, when `embed` gives vectors, cosine
+  // similarity to `query` (item vectors are cached in memory.sqlite, computed once per text). Pinned items
+  // first, then ranked ones, within opts.max_chars.
+  std::vector<MemoryHit> search(const std::string& project, const std::string& query, const std::string& context, const EmbedFn& embed,
+                                const MemorySearchOptions& opts = {}) const;
+  std::uint64_t revision() const { return revision_; }
+
  private:
   std::filesystem::path dir_;
   mutable std::mutex mu_;
   std::unique_ptr<SQLite::Database> db_;
+  std::atomic<std::uint64_t> revision_{1};  // bumped by every content change
+  mutable std::mutex vec_mu_;
+  mutable std::map<std::string, std::vector<float>> vec_cache_;  // "<kind><id>:<text hash>" -> vector
+  std::vector<float> cached_vector(const std::string& key) const;
+  void store_vector(const std::string& key, const std::vector<float>& v) const;
 };
 
 nlohmann::json to_json(const Lesson& l);
