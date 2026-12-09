@@ -32,7 +32,7 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 13 | Incomplete drawings: build on guesses, ask once, **Assumed** status (design D14) | done; head-to-head run 2026-12-04 |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **127 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+Tests: **131 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
 needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
@@ -233,10 +233,36 @@ pulled but **not yet run**: with ~15.5 GB RAM free it will page heavily. Run it 
   "token repeat limit reached" error (paused, resumed). The compact tool list did make prompts and turns faster
   (phase 1 in 35 min instead of hitting the 60 min limit).
 
+### Qwen-SEA-LION 27B on MRS (2026-12-08/09)
+
+Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own run folder and config:
+`tool_mode` auto (the probe chose **native tool calling**), `timeout_s` 3600, 1024-token cap unchanged.
+
+- **Speed:** ~1.5 tok/s generation on this CPU (23 GB model, ~17 GB RAM free, so part of it pages); one turn
+  takes 5-30 min. About 16.7 h of awake compute: phase 1 hit the 10 h limit mid-beams (wall clock 24.7 h, the PC
+  slept 12 h overnight), and phase 2 took 6.7 h and resumed cleanly from the beams step.
+- **Result: 64 elements**: 2 levels (corrected to 4500/9000 by the lesson), 11 grid lines (7 × 4), **14 columns**,
+  3 walls, 33 beams, 2 slabs. Gemma 4B never placed a column; the 27B placed all 14 with types and grid
+  positions in one item.
+- **Work items:** levels and walls, beams and slabs all stopped at the 12-round limit with partial output
+  (levels fell back to the assumed-elevation question as designed). Column and wall checks raised 6 + 6 questions.
+  Of those, the A-row column question may be real (no columns on row A in the model). The beam and slab checks
+  were skipped because "the comparison reply was not JSON". One cut-off at 1024 tokens (beams, prose before
+  the calls).
+- **Gaps found:**
+  - Every element is still `Verified`, including the ones built in items that ended uncertain.
+  - Some beams run diagonally across bays (an X between grids 2-3), which is not plausible framing.
+  - The self-check reply needs JSON repair or a JSON-mode retry for this model.
+  - 12 rounds is too few for a slow, careful model that reads a lot before building.
+
 ## Next
 
+- 27B follow-ups: mark elements built in an item that ended uncertain as Unverified; reject or flag diagonal
+  beams that are not on a grid line; retry a non-JSON self-check reply once in JSON mode; raise the round limit
+  for build items (or count only rounds that make no progress).
+- Speed: the 27B is usable only as an overnight batch on this PC. A GPU or a smaller quant is needed for
+  interactive use.
 - Gemma 4B on CPU: steering gains are flattening out. One more lever: repair a cut-off call (keep the
-  elements completed before the cut, close the brackets) so every capped turn still builds something. Otherwise
-  wait for the target Qwen-SEA-LION 27B.
+  elements completed before the cut, close the brackets) so every capped turn still builds something.
 - Group 11: end-to-end validation (CR301 eval set, SEA-LION run, 11.5 on a real model).
 - Task 0.4 still needs the user's OK.
