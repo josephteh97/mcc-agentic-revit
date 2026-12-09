@@ -44,6 +44,9 @@ struct LevelGuess {
 std::vector<LevelGuess> guess_levels(const std::vector<std::pair<std::string, double>>& existing,
                                      const std::vector<std::string>& storeys, double storey_height_mm);
 
+// The JSON object in a model reply that may wrap it in prose or a code fence; null if there is none.
+nlohmann::json json_object_in(const std::string& text);
+
 struct RunnerHooks {
   std::function<void(const std::string&)> log;
   std::function<void()> checkpoint;  // persist the model (+ queue) after each item

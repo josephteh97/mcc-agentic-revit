@@ -24,6 +24,10 @@ struct LoopEvents {
   // on_round: before tool round `step` (0-based) of `max_steps`.
   std::function<std::string(int step, int max_steps)> on_round;
   int max_nudges = 1;
+  // made_progress: after each tool round; a round that returns true does not count toward max_steps
+  // (a model that keeps building is not stopped), up to max_total_rounds (0 = max_steps) in all.
+  std::function<bool()> made_progress;
+  int max_total_rounds = 0;
 };
 
 struct LoopResult {

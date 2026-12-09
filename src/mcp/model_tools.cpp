@@ -147,7 +147,24 @@ struct Upserted {
   ElementId id;
   std::string key;
   const char* action;  // "created" | "updated" | "deleted"
+  std::string note = {};  // told back to the caller (e.g. why the element was marked Unverified)
 };
+
+// True when the segment s-e is parallel to none of the grid lines (beyond 2 degrees): a beam across a bay
+// diagonally is rare framing and usually a misread. With no grid there is nothing to compare: false.
+bool off_grid_direction(const Document& doc, Vec2 s, Vec2 e) {
+  double dx = e.x - s.x, dy = e.y - s.y, len = std::hypot(dx, dy);
+  if (len < 1e-6) return false;
+  bool any_grid = false;
+  for (const Element* el : doc.elements(Category::Grid)) {
+    const auto& g = std::get<Grid>(el->data);
+    double gx = g.end.x - g.start.x, gy = g.end.y - g.start.y, glen = std::hypot(gx, gy);
+    if (glen < 1e-6) continue;
+    any_grid = true;
+    if (std::abs(dx * gy - dy * gx) / (len * glen) < 0.035) return false;  // sin(2 deg)
+  }
+  return any_grid;
+}
 
 // Runs fn(item) per item, collecting per-item results; one failing item does not stop the batch.
 template <class Fn>
@@ -162,7 +179,9 @@ json run_batch(Document& doc, const json& args, const char* field, ModelToolHook
       for (const char* k : {"confidence", "status", "evidence"})
         if (args.contains(k) && it.is_object() && !it.contains(k)) it[k] = args[k];
       auto r = fn(it);
-      results.push_back({{"index", i}, {"ok", true}, {"element_id", r.id}, {"key", r.key}, {"action", r.action}});
+      json row = {{"index", i}, {"ok", true}, {"element_id", r.id}, {"key", r.key}, {"action", r.action}};
+      if (!r.note.empty()) row["note"] = r.note;
+      results.push_back(std::move(row));
       ++ok;
     } catch (const std::exception& ex) {
       results.push_back({{"index", i}, {"ok", false}, {"error", ex.what()}});
@@ -334,7 +353,15 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                        Vec2 s = resolve_point(*d, it["start"]), e = resolve_point(*d, it["end"]);
                        std::string lv = it["level"];
                        std::string key = it.value("key", std::format("beam:{}:{},{}-{},{}", lv, fmt_mm(s.x), fmt_mm(s.y), fmt_mm(e.x), fmt_mm(e.y)));
-                       return upsert(*d, key, Beam{it["type"], lv, s, e, it.value("top_offset", 0.0)}, provenance_from(it, hooks->confidence_threshold));
+                       Provenance p = provenance_from(it, hooks->confidence_threshold);
+                       const bool diagonal = off_grid_direction(*d, s, e);
+                       if (diagonal && p.status == Status::Verified) p.status = Status::Unverified;
+                       Upserted r = upsert(*d, key, Beam{it["type"], lv, s, e, it.value("top_offset", 0.0)}, std::move(p));
+                       if (diagonal)
+                         r.note = "this beam is not parallel to any grid line (diagonal across a bay?): marked Unverified. "
+                                  "Beams usually run along a grid line between two intersections on it, e.g. "
+                                  "start {\"grid\":[\"A\",\"1\"]}, end {\"grid\":[\"A\",\"2\"]}.";
+                       return r;
                      })};
                    }});
 

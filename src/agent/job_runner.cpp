@@ -39,6 +39,18 @@ StoreyName split_storey(const std::string& name) {
   return {name, -1};
 }
 
+}  // namespace
+
+// The JSON object in a model reply that may wrap it in prose or a code fence: from the first '{' to the last '}'.
+json json_object_in(const std::string& text) {
+  auto a = text.find('{'), b = text.rfind('}');
+  if (a == std::string::npos || b == std::string::npos || b < a) return nullptr;
+  json j = json::parse(text.substr(a, b - a + 1), nullptr, false);
+  return j.is_object() ? j : json(nullptr);
+}
+
+namespace {
+
 // One short, valid call for a build item: small models copy the shape they are shown, so show the compact one
 // (provenance once at the top, grid references, no per-element evidence or keys).
 std::string build_example(const WorkItem& item, const std::string& above) {
@@ -496,6 +508,15 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
                                  : item.category == "Wall" ? "create_walls"
                                                            : "";
   bool tried_build = false;
+  int built_so_far = 0;
+  ev.max_total_rounds = 3 * cfg_.max_steps_per_item;
+  if (!build_tool.empty())
+    ev.made_progress = [&] {  // a round that added elements to this item does not use up the round limit
+      int n = tool("query_elements", {{"step_id", item.key}, {"limit", 1}}).value("structuredContent", json::object()).value("count", 0);
+      bool more = n > built_so_far;
+      built_so_far = std::max(built_so_far, n);
+      return more;
+    };
   ev.on_tool = [&](const ToolCall& c, const json& res) {
     log(std::format("    {}{}", c.name, res.value("isError", false) ? " (error)" : ""));
     if (c.name == build_tool) tried_build = true;
@@ -532,10 +553,22 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
 
   json q = tool("query_elements", {{"step_id", item.key}, {"limit", 2000}}).value("structuredContent", json::object());
   json unverified = json::array();
+  json demote = json::array();
   int built = 0;
+  const bool unfinished = lr.status != LoopResult::Status::Answered && lr.status != LoopResult::Status::Cancelled;
   for (const auto& e : q.value("elements", json::array())) {
     ++built;
-    if (e["provenance"].value("status", "") == "Unverified") unverified.push_back(e["id"]);
+    const std::string st = e["provenance"].value("status", "");
+    if (unfinished && st == "Verified") {
+      // The agent never said it was done: what it built so far is not checked, whatever confidence it claimed.
+      demote.push_back({{"element_id", e["id"]}, {"status", "Unverified"}});
+      unverified.push_back(e["id"]);
+    } else if (st == "Unverified") unverified.push_back(e["id"]);
+  }
+  if (!demote.empty()) {
+    json r = tool("set_properties", {{"step_id", item.key}, {"updates", demote}});
+    if (r.value("isError", false)) log("    could not mark the unfinished item's elements Unverified: " + AgentLoop::result_text(r));
+    else log(std::format("    {} element(s) of the unfinished item marked Unverified", demote.size()));
   }
   json result = {{"summary", lr.text.substr(0, 400)}, {"loop", to_string(lr.status)}, {"steps", lr.steps}, {"built", built}, {"unverified", unverified.size()}};
 
@@ -569,8 +602,16 @@ JobRunner::ItemOutcome JobRunner::run_check(const WorkItem& item) {
       "location\"], \"extra\": [\"...\"]}}",
       item.sheet_id, item.storey, item.storey, plural(item.category), plural(item.category));
   auto res = client_->chat({ChatMessage::user(prompt, images)}, {.json_mode = true, .max_tokens = 600});
-  json j = json::parse(res.content.substr(res.content.find('{') == std::string::npos ? 0 : res.content.find('{')), nullptr, false);
-  if (!j.is_object()) return {item_status::kSkipped, {{"summary", "the comparison reply was not JSON"}}};
+  json j = json_object_in(res.content);
+  if (!j.is_object()) {
+    // Larger models often describe the comparison in prose first: ask once more, for the JSON alone.
+    log("    (self-check reply was not JSON; asking again)");
+    std::vector<ChatMessage> retry{ChatMessage::user(prompt, images), ChatMessage{"assistant", res.content.substr(0, 2000)},
+                                   ChatMessage::user("Reply again with ONLY the JSON object {\"ok\": ..., \"missing\": [...], \"extra\": [...]}: "
+                                                     "no prose, no code fence. Keep each description under 15 words.")};
+    j = json_object_in(client_->chat(retry, {.json_mode = true, .max_tokens = 600}).content);
+  }
+  if (!j.is_object()) return {item_status::kSkipped, {{"summary", "the comparison reply was not JSON (asked twice)"}}};
   int asked = 0;
   for (const char* field : {"missing", "extra"})
     for (const auto& d : j.value(field, json::array())) {

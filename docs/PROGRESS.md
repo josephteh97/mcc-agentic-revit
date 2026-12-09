@@ -32,7 +32,7 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 13 | Incomplete drawings: build on guesses, ask once, **Assumed** status (design D14) | done; head-to-head run 2026-12-04 |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
 
-Tests: **131 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
+Tests: **135 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
 needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
 
 ## Build, test, run
@@ -257,9 +257,10 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
 
 ## Next
 
-- 27B follow-ups: mark elements built in an item that ended uncertain as Unverified; reject or flag diagonal
-  beams that are not on a grid line; retry a non-JSON self-check reply once in JSON mode; raise the round limit
-  for build items (or count only rounds that make no progress).
+- 27B follow-ups **done** (2026-12-09): a round that adds elements to the item no longer counts toward the
+  round limit (cap 3x in all); an item that stops without finishing marks its Verified elements Unverified;
+  a beam parallel to no grid line is stored Unverified with a note back to the model; a self-check reply
+  without JSON is asked once more for the JSON alone (JSON inside prose or a fence is accepted). Not yet rerun.
 - Speed: the 27B is usable only as an overnight batch on this PC. A GPU or a smaller quant is needed for
   interactive use.
 - Gemma 4B on CPU: steering gains are flattening out. One more lever: repair a cut-off call (keep the

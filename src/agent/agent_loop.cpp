@@ -1,5 +1,6 @@
 #include "agent/agent_loop.hpp"
 
+#include <algorithm>
 #include <set>
 
 #include "mcp/base64.hpp"
@@ -66,15 +67,17 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
   std::set<std::string> offered;
   for (const auto& t : tools) offered.insert(t.value("name", ""));
   int nudges = 0;
+  int idle = 0;  // rounds that count toward max_steps
+  const int total_cap = std::max(max_steps, events.max_total_rounds);
 
-  for (r.steps = 0; r.steps < max_steps; ++r.steps) {
+  for (r.steps = 0; idle < max_steps && r.steps < total_cap; ++r.steps) {
     if (cancel && cancel->load()) {
       r.status = LoopResult::Status::Cancelled;
       r.text = "cancelled";
       return r;
     }
     if (events.on_round) {
-      std::string say = events.on_round(r.steps, max_steps);
+      std::string say = events.on_round(idle, max_steps);
       if (!say.empty()) history.push_back(ChatMessage::user(say));
     }
     AgentAction a = caller_.next(history, tools);  // VlmError propagates
@@ -120,9 +123,11 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
       if (images.size() > 3) images.erase(images.begin(), images.end() - 3);  // keep the request small
       history.push_back(ChatMessage::user("Images returned by the tools above:", std::move(images)));
     }
+    if (!(events.made_progress && events.made_progress())) ++idle;
   }
   r.status = LoopResult::Status::StepLimit;
-  r.text = "stopped after " + std::to_string(max_steps) + " tool rounds without a final answer";
+  r.text = idle >= max_steps ? "stopped after " + std::to_string(max_steps) + " tool rounds without progress or a final answer"
+                             : "stopped after " + std::to_string(r.steps) + " tool rounds in all without a final answer";
   return r;
 }
 

@@ -663,3 +663,75 @@ TEST(Provenance, CallLevelEvidenceAppliesToEveryElement) {
   EXPECT_EQ(verified, 1);
   EXPECT_EQ(unverified, 1);  // its own 0.4 wins over the call's 0.9
 }
+
+TEST(AgentLoop, RoundsThatMakeProgressDoNotCount) {
+  Rig rig("mcc_job_progress.mccbim");
+  MockServer srv([](const json&) { return reply_tool("get_model_summary", "{}"); });
+  VlmClient client(srv.config());
+  AgentLoop loop(rig.server, client, ToolMode::ToolCalling);
+  std::vector<ChatMessage> h{ChatMessage::system("s"), ChatMessage::user("loop forever")};
+  int calls = 0;
+  LoopEvents ev;
+  ev.on_tool = [&](const ToolCall&, const json&) { ++calls; };
+  ev.made_progress = [&] { return calls <= 4; };  // the first 4 rounds build something
+  ev.max_total_rounds = 20;
+  LoopResult r = loop.run(h, loop.tools_for(Purpose::Answer), 3, nullptr, ev);
+  EXPECT_EQ(r.status, LoopResult::Status::StepLimit);
+  EXPECT_EQ(calls, 7);  // 4 with progress + 3 without
+  EXPECT_NE(r.text.find("without progress"), std::string::npos) << r.text;
+
+  // a model that builds every round still stops at the overall cap
+  calls = 0;
+  ev.made_progress = [] { return true; };
+  ev.max_total_rounds = 5;
+  std::vector<ChatMessage> h2{ChatMessage::system("s"), ChatMessage::user("loop forever")};
+  r = loop.run(h2, loop.tools_for(Purpose::Answer), 3, nullptr, ev);
+  EXPECT_EQ(calls, 5);
+  EXPECT_NE(r.text.find("in all"), std::string::npos) << r.text;
+}
+
+TEST(JobRunner, UnfinishedItemLeavesItsElementsUnverified) {
+  Rig rig("mcc_job_unfinished.mccbim");
+  // Builds one more well-evidenced wall every round and never says it is done.
+  MockServer srv([](const json& req) {
+    int n = int(req["messages"].size());
+    json args = {{"step_id", "L2:Wall:S1"},
+                 {"confidence", 0.9},
+                 {"evidence", {{{"sheet_id", "S1"}, {"quote", "W1"}}}},
+                 {"walls", {{{"type", "W1 300"}, {"base_level", "L2"}, {"top_level", "L3"}, {"start", {0, 100.0 * n}}, {"end", {4000, 100.0 * n}}}}}};
+    return reply_tool("create_walls", args.dump());
+  });
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Wall"});
+  JobRunner runner = rig.runner(&client, online_caps());  // 6 idle rounds, 18 in all
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.store->items(job)[0].status, "uncertain");
+  EXPECT_GT(rig.count(model::Category::Wall), 6);  // building rounds did not use up the limit
+  for (const auto* e : rig.doc.elements(model::Category::Wall)) EXPECT_EQ(e->provenance.status, model::Status::Unverified);
+}
+
+TEST(JobRunner, JsonObjectInProseOrFence) {
+  EXPECT_EQ(json_object_in("Comparing the two images...\n```json\n{\"ok\": false, \"missing\": [\"C at A-1\"]}\n```")["missing"][0], "C at A-1");
+  EXPECT_TRUE(json_object_in("The model matches the drawing.").is_null());
+  EXPECT_TRUE(json_object_in("{not json}").is_null());
+}
+
+TEST(ModelTools, DiagonalBeamIsMarkedUnverified) {
+  Rig rig("mcc_job_beams.mccbim");
+  rig.server.call_tool("define_type", {{"types", {{{"name", "B1 300x600"}, {"category", "Beam"}, {"profile", {{"kind", "rectangle"}, {"width", 300}, {"depth", 600}}}}}}});
+  json r = rig.server.call_tool(
+      "create_beams",
+      {{"confidence", 0.9},
+       {"evidence", {{{"sheet_id", "S1"}, {"quote", "B1"}}}},
+       {"beams",
+        {{{"type", "B1 300x600"}, {"level", "L2"}, {"start", {{"grid", {"A", "1"}}}}, {"end", {{"grid", {"A", "2"}}}}},
+         {{"type", "B1 300x600"}, {"level", "L2"}, {"start", {{"grid", {"A", "1"}}}}, {"end", {{"grid", {"B", "2"}}}}}}}});
+  auto rows = r["structuredContent"]["results"];
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_FALSE(rows[0].contains("note"));
+  EXPECT_NE(rows[1].value("note", "").find("not parallel"), std::string::npos);
+  auto status = [&](int i) { return rig.doc.find(rows[i]["element_id"].get<model::ElementId>())->provenance.status; };
+  EXPECT_EQ(status(0), model::Status::Verified);
+  EXPECT_EQ(status(1), model::Status::Unverified);
+}

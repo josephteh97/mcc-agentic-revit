@@ -33,6 +33,10 @@ Every element SHALL carry a `step_id`, a list of evidence references (sheet id, 
 - **WHEN** an element is created or updated as `Verified` with an empty evidence list
 - **THEN** it is stored `Unverified`, as it is when its confidence is below the threshold
 
+#### Scenario: Beam off the grid directions
+- **WHEN** a beam is created that is parallel to none of the grid lines (more than 2 degrees off), and the model has grid lines
+- **THEN** it is stored `Unverified` whatever status was asked for, and the tool result for it says why
+
 #### Scenario: Top level above base
 - **WHEN** a column or wall is created with a top level at or below its base level
 - **THEN** it is rejected; and when a level correction later leaves an existing column or wall so, it is marked `Unverified` and the correction's summary names it and asks for its top level
