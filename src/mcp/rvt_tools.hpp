@@ -20,6 +20,7 @@ struct RvtToolContext {
   const std::atomic<bool>* cancel = nullptr;  // set when the app closes: stop waiting for Revit
   std::function<std::vector<exporter::RevitProcess>()> list_revit = exporter::list_revit_processes;
   std::function<std::filesystem::path()> default_ifc_path;
+  std::function<std::filesystem::path()> default_glb_path;  // glTF render fallback target (else derived from the IFC path)
   std::function<std::string()> project_name;
   // Called (on the calling thread) with the mismatch lines when elements landed in the wrong category,
   // so the app can record an uncertainty.

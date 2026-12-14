@@ -335,6 +335,10 @@ void StudioApp::start_mcp(const std::wstring& pipe_name) {
   if (auto pipe = config_.get<std::string>("/revit/converter_pipe"_json_pointer, ""); !pipe.empty())
     rvt_ctx_.pipe = core::from_utf8(pipe).wstring();
   rvt_ctx_.default_ifc_path = hooks.default_ifc_path;
+  rvt_ctx_.default_glb_path = [this] {
+    if (path_) return fs::path(*path_).replace_extension(".glb");
+    return config_.root / "data" / "exports" / "model.glb";
+  };
   rvt_ctx_.project_name = hooks.project_name;
   rvt_ctx_.on_mismatch = [this](const std::vector<std::string>& flags, const nlohmann::json& r) { record_rvt_mismatch(flags, r); };
   mcp::register_rvt_tools(*mcp_, rvt_ctx_);
@@ -457,10 +461,14 @@ void StudioApp::export_rvt_async(const fs::path& rvt) {
       lines.push_back("RVT export failed: " + r["content"][0].value("text", std::string{}));
     } else {
       const auto& sc = r["structuredContent"];
-      std::string counts;
-      for (const auto& [k, v] : sc["counts"].items()) counts += std::format(" {}={}", k, v.dump());
       lines.push_back(sc.value("summary", std::string{}));
-      lines.push_back(std::format("Revit categories:{} ({:.0f} s)", counts, sc.value("seconds", 0.0)));
+      if (sc.value("fallback", false)) {
+        lines.push_back("glTF: " + sc.value("gltf", std::string{}) + "   IFC: " + sc.value("ifc", std::string{}));
+      } else {
+        std::string counts;
+        for (const auto& [k, v] : sc["counts"].items()) counts += std::format(" {}={}", k, v.dump());
+        lines.push_back(std::format("Revit categories:{} ({:.0f} s)", counts, sc.value("seconds", 0.0)));
+      }
     }
     try {
       dispatcher_.call_sync([&] {

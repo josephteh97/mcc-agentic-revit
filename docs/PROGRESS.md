@@ -31,9 +31,18 @@ It replaces mcc-amplify-v5. Everything runs locally: no web server, no WebSocket
 | 3.5 | View cube in the 3D viewport (design D13, added 2026-12-04 at the user's request) + named views in `snapshot_view` | done |
 | 13 | Incomplete drawings: build on guesses, ask once, **Assumed** status (design D14) | done; head-to-head run 2026-12-04 |
 | 11 | End-to-end validation (CR301 eval set, SEA-LION run, IFC→RVT check) | not started |
+| gltf | glTF/`.glb` export + render fallback when Revit is absent (OpenSpec `add-gltf-fallback`) | code written on Linux, **needs a Windows build + test run** |
 
-Tests: **139 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`). The cross-language RVT pipe test
-needs `addin/FakeRevitHost` built (`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
+Tests: **139 GoogleTest tests passing** (`build/x64-debug/Debug/mcc_tests.exe`), plus `tests/gltf_export_test.cpp`
+(7 new, not yet run on Windows). The cross-language RVT pipe test needs `addin/FakeRevitHost` built
+(`addin/build_and_deploy.ps1` builds it) and is skipped otherwise.
+
+**glTF render fallback (`add-gltf-fallback`, 2026-12-14).** `src/export/gltf_export.{hpp,cpp}` writes the model
+to a binary `.glb` (meshes from `model::build_scene`, coloured by Category/Status like the viewport, Y-up via a
+root-node rotation, deterministic). `export_rvt` no longer fails when Revit 2023 is unreachable: it writes the IFC
+and a sibling `.glb` and returns `fallback:true` instead of throwing; the Revit-connected path is unchanged. No new
+vcpkg dependency (reuses `nlohmann-json` + `glm`). CMake auto-globs the new source/test. **Written on the Linux dev
+box, which cannot compile this Windows app — build and run `mcc_tests` on Windows to verify.**
 
 ## Build, test, run
 
