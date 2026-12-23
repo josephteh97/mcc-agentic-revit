@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+OUT = HERE.parents[1] / "data" / "llm-bench"
 SYSTEM = "Give only the final answer. No explanation and no working."
 
 
@@ -143,6 +144,14 @@ def report(result):
     return "\n".join(out)
 
 
+def save(result, started, folder=OUT):
+    folder.mkdir(parents=True, exist_ok=True)
+    base = folder / f"{re.sub(r'[^A-Za-z0-9.-]+', '-', result['model'])}-{started:%Y%m%d-%H%M%S}"
+    Path(f"{base}.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    Path(f"{base}.md").write_text(report(result), encoding="utf-8")
+    print(f"Saved {base}.md")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
@@ -152,7 +161,7 @@ def main():
     p.add_argument("--load-tokens", type=int, default=40, help="reply length cap in the users test")
     p.add_argument("--reasoning-effort", help='for thinking models such as Qwen 3.5: "none" turns hidden reasoning off in Ollama')
     p.add_argument("--timeout", type=int, default=300)
-    p.add_argument("--out", type=Path, default=HERE.parents[1] / "data" / "llm-bench")
+    p.add_argument("--out", type=Path, default=OUT)
     args = p.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -170,11 +179,7 @@ def main():
         print("Users at the same time:", flush=True)
         result["users"] = [run_users(args, n) for n in args.users]
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    base = args.out / f"{re.sub(r'[^A-Za-z0-9.-]+', '-', args.model)}-{started:%Y%m%d-%H%M%S}"
-    Path(f"{base}.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    Path(f"{base}.md").write_text(report(result), encoding="utf-8")
-    print(f"Saved {base}.md")
+    save(result, started, args.out)
 
 
 if __name__ == "__main__":
