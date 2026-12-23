@@ -1,0 +1,364 @@
+{
+  "model": "llama3.1:8b",
+  "started": "2026-12-23 09:36",
+  "load_seconds": 29.48898470000131,
+  "load_tokens": 40,
+  "accuracy": [
+    {
+      "reply": "800x400",
+      "seconds": 4.800370999990264,
+      "tokens": 4,
+      "error": null,
+      "id": 1,
+      "skill": "read",
+      "question": "Note: C1 columns are 600x600. C2 columns are 800x400. What size is C2?",
+      "expected": "800x400",
+      "correct": true
+    },
+    {
+      "reply": "9000",
+      "seconds": 3.8787330000050133,
+      "tokens": 3,
+      "error": null,
+      "id": 2,
+      "skill": "read",
+      "question": "Levels: L1 at 0 mm, L2 at 4500 mm, L3 at 9000 mm. What is the elevation of L3 in mm?",
+      "expected": 9000,
+      "correct": true
+    },
+    {
+      "reply": "B2",
+      "seconds": 4.197697900002822,
+      "tokens": 3,
+      "error": null,
+      "id": 3,
+      "skill": "read",
+      "question": "Schedule: B1 300x600, 12 pieces. B2 300x750, 8 pieces. B3 400x900, 5 pieces. Which beam type has 8 pieces?",
+      "expected": "b2",
+      "correct": true
+    },
+    {
+      "reply": "250",
+      "seconds": 2.7639780000026803,
+      "tokens": 2,
+      "error": null,
+      "id": 4,
+      "skill": "read",
+      "question": "Revision A: slab thickness 200 mm. Revision B (latest): slab thickness 250 mm. What is the current slab thickness in mm?",
+      "expected": 250,
+      "correct": true
+    },
+    {
+      "reply": "NO.",
+      "seconds": 2.648824300005799,
+      "tokens": 3,
+      "error": null,
+      "id": 5,
+      "skill": "read",
+      "question": "The maximum allowed span is 8000 mm. A beam spans 8400 mm. Is it within the limit? Answer YES or NO.",
+      "expected": "no",
+      "correct": true
+    },
+    {
+      "reply": "4200 mm",
+      "seconds": 2.554145799993421,
+      "tokens": 4,
+      "error": null,
+      "id": 6,
+      "skill": "calculate",
+      "question": "Levels: L1 at 0 mm, L2 at 4200 mm, L3 at 7800 mm. What is the height from L2 to L3 in mm?",
+      "expected": 3600,
+      "correct": false
+    },
+    {
+      "reply": "17",
+      "seconds": 2.1612652000039816,
+      "tokens": 2,
+      "error": null,
+      "id": 7,
+      "skill": "calculate",
+      "question": "Schedule: B1 has 12 pieces, B2 has 8 pieces, B3 has 5 pieces. How many beams are there in total?",
+      "expected": 25,
+      "correct": false
+    },
+    {
+      "reply": "4500 mm",
+      "seconds": 1.5124859000061406,
+      "tokens": 4,
+      "error": null,
+      "id": 8,
+      "skill": "calculate",
+      "question": "Convert 4.5 metres to millimetres.",
+      "expected": 4500,
+      "correct": true
+    },
+    {
+      "reply": "16",
+      "seconds": 3.5009691000013845,
+      "tokens": 2,
+      "error": null,
+      "id": 9,
+      "skill": "calculate",
+      "question": "A grid has lines A, B, C, D in one direction and lines 1, 2, 3, 4, 5 in the other. There is one column at every intersection. How many columns are there?",
+      "expected": 20,
+      "correct": false
+    },
+    {
+      "reply": "56000",
+      "seconds": 2.1511385000048904,
+      "tokens": 3,
+      "error": null,
+      "id": 10,
+      "skill": "calculate",
+      "question": "Seven parallel grid lines are spaced 8000 mm apart. What is the distance from the first line to the last line in mm?",
+      "expected": 48000,
+      "correct": false
+    },
+    {
+      "reply": "50",
+      "seconds": 2.301552500008256,
+      "tokens": 2,
+      "error": null,
+      "id": 11,
+      "skill": "calculate",
+      "question": "A slab is 10 m long, 5 m wide and 0.2 m thick. What is its volume in cubic metres?",
+      "expected": 10,
+      "correct": false
+    },
+    {
+      "reply": "48",
+      "seconds": 1.8338865999976406,
+      "tokens": 2,
+      "error": null,
+      "id": 12,
+      "skill": "calculate",
+      "question": "A room is 6 m by 8 m. What is its floor area in square metres?",
+      "expected": 48,
+      "correct": true
+    },
+    {
+      "reply": "85%",
+      "seconds": 1.687215700003435,
+      "tokens": 3,
+      "error": null,
+      "id": 13,
+      "skill": "calculate",
+      "question": "17 of 20 answers are correct. What percentage is that?",
+      "expected": 85,
+      "correct": true
+    },
+    {
+      "reply": "NOT STATED",
+      "seconds": 2.949608700000681,
+      "tokens": 4,
+      "error": null,
+      "id": 14,
+      "skill": "admit unknown",
+      "question": "C1 is 600x600. C2 is 800x800. What size is C3? If the text does not say, answer NOT STATED.",
+      "expected": "not stated",
+      "correct": true
+    },
+    {
+      "reply": "NOT STATED",
+      "seconds": 3.0974378999962937,
+      "tokens": 4,
+      "error": null,
+      "id": 15,
+      "skill": "admit unknown",
+      "question": "L1 is at 0 mm. L2 is at 4500 mm. What is the elevation of L4? If the text does not say, answer NOT STATED.",
+      "expected": "not stated",
+      "correct": true
+    },
+    {
+      "reply": "{\n  \"type\": \"rectangle\",\n  \"width\": 600,\n  \"depth\": 500\n}",
+      "seconds": 5.872878000009223,
+      "tokens": 24,
+      "error": null,
+      "id": 16,
+      "skill": "follow format",
+      "question": "Column C1 is 600 wide and 500 deep. Return only a JSON object with the keys type, width and depth. Use numbers for width and depth.",
+      "expected": {
+        "type": "C1",
+        "width": 600,
+        "depth": 500
+      },
+      "correct": false
+    },
+    {
+      "reply": "2026-03-05",
+      "seconds": 2.4587182000104804,
+      "tokens": 7,
+      "error": null,
+      "id": 17,
+      "skill": "follow format",
+      "question": "Write the date 5 March 2026 in the format YYYY-MM-DD.",
+      "expected": "2026-03-05",
+      "correct": true
+    },
+    {
+      "reply": "300, 450, 750, 900",
+      "seconds": 3.5372452000010526,
+      "tokens": 11,
+      "error": null,
+      "id": 18,
+      "skill": "follow format",
+      "question": "Sort these numbers from smallest to largest, separated by commas: 750, 300, 900, 450",
+      "expected": "300,450,750,900",
+      "correct": true
+    },
+    {
+      "reply": "12",
+      "seconds": 3.11682060000021,
+      "tokens": 2,
+      "error": null,
+      "id": 19,
+      "skill": "chinese",
+      "question": "梁B1的截面为300x600,共12根。梁B2的截面为300x750,共9根。B2有多少根?只回答数字。",
+      "expected": 9,
+      "correct": false
+    },
+    {
+      "reply": "Column",
+      "seconds": 1.9173875999986194,
+      "tokens": 2,
+      "error": null,
+      "id": 20,
+      "skill": "chinese",
+      "question": "In structural engineering, what is the English word for 柱? Answer with one word.",
+      "expected": "column",
+      "correct": true
+    }
+  ],
+  "users": [
+    {
+      "users": 1,
+      "failed": 0,
+      "wall_seconds": 7.049096199989435,
+      "average_seconds": 7.048740899990662,
+      "slowest_seconds": 7.048740899990662,
+      "tokens_per_second": 4.965175535560496,
+      "requests": [
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 7.048740899990662,
+          "tokens": 35,
+          "error": null
+        }
+      ]
+    },
+    {
+      "users": 2,
+      "failed": 0,
+      "wall_seconds": 13.641796100011561,
+      "average_seconds": 10.282650499997544,
+      "slowest_seconds": 13.641190899987123,
+      "tokens_per_second": 5.131289126945731,
+      "requests": [
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices over a network.",
+          "seconds": 6.924110100007965,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 13.641190899987123,
+          "tokens": 35,
+          "error": null
+        }
+      ]
+    },
+    {
+      "users": 4,
+      "failed": 0,
+      "wall_seconds": 26.220089900001767,
+      "average_seconds": 16.5714426500017,
+      "slowest_seconds": 26.218450000000303,
+      "tokens_per_second": 5.339417238229628,
+      "requests": [
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices over a network.",
+          "seconds": 6.693564400004107,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices over a network.",
+          "seconds": 19.936520499992184,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 13.437235700010206,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 26.218450000000303,
+          "tokens": 35,
+          "error": null
+        }
+      ]
+    },
+    {
+      "users": 8,
+      "failed": 0,
+      "wall_seconds": 52.53865329999826,
+      "average_seconds": 28.883591474997957,
+      "slowest_seconds": 52.53772609999578,
+      "tokens_per_second": 5.329409537796609,
+      "requests": [
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices over a network.",
+          "seconds": 12.828760599993984,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 6.560438800006523,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 19.009343600002467,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 52.53772609999578,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 38.19563939998625,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 45.19217710000521,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 25.22108339999977,
+          "tokens": 35,
+          "error": null
+        },
+        {
+          "reply": "A computer server is a powerful computer that manages and provides access to shared resources, such as files, applications, and services, to multiple users or devices on a network.",
+          "seconds": 31.52356279999367,
+          "tokens": 35,
+          "error": null
+        }
+      ]
+    }
+  ]
+}
