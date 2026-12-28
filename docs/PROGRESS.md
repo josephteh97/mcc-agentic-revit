@@ -266,13 +266,15 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
 
 ### Easy start: New Project window (2026-12-09)
 
-- Double-click `Start MCC BIM Studio.cmd` (repo root): starts Ollama if it is not answering, then opens the studio
+- Double-click `Start MCC BIM Studio.cmd` (repo root): checks that `config/studio.local.json` (the
+  SEA-LION API key, gitignored) exists, then opens the release build of the studio
   with the **New Project** window. `scripts/make-desktop-shortcut.ps1` puts a shortcut to it on the desktop.
 - The window (also File > New project..., Ctrl+N, and any start with no arguments): add PDFs (picker or drop),
-  name + folder (saved as `<folder>/<name>.mccbim`, never overwriting), choose the model (config `vlm.model` and
-  `vlm.target_model` as one-click choices, or any Ollama id), and "Create project and build".
+  name + folder (saved as `<folder>/<name>.mccbim`, never overwriting), choose the model (the chat models the
+  API key can use, or any other id), and "Create project and build".
 - `agent.tool_mode` is now per model: Gemma 4B keeps forced JSON, every other model (the 27B) uses the probe's
-  choice. `vlm.timeout_s` is 3600 so a slow 27B turn is not cut off.
+  choice. Since 2026-12-28 the agent uses the hosted SEA-LION API
+  (`vlm.timeout_s` 300; HTTP 429 waits 12 s and retries, up to 6 times).
 - Checked: the window renders (UI capture). Not yet clicked through by hand: Create with real drawings.
 
 ### Memory retrieval (light RAG, 2026-12-09)

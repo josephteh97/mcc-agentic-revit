@@ -1,8 +1,5 @@
 {
   "vlm": {
-    "base_url": "https://api.sea-lion.ai/v1",
-    "model": "aisingapore/Qwen-SEA-LION-v4.5-27B-IT",
-    "api_key": "PASTE_KEY_HERE",
-    "num_ctx": 0
+    "api_key": "PASTE_KEY_HERE"
   }
 }

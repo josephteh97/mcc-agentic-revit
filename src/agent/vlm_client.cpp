@@ -4,6 +4,7 @@
 
 #include <cctype>
 #include <format>
+#include <thread>
 
 #include "mcp/base64.hpp"
 
@@ -173,7 +174,14 @@ ChatResponse VlmClient::chat(const std::vector<ChatMessage>& messages, const Cha
   cli.set_read_timeout(cfg_.timeout);
   cli.set_write_timeout(std::chrono::seconds(60));
   const auto t0 = std::chrono::steady_clock::now();
-  auto res = cli.Post(endpoint_.path_prefix + "/chat/completions", headers_for(cfg_), build_request(messages, opts).dump(), "application/json");
+  const std::string body_text = build_request(messages, opts).dump();
+  auto post = [&] { return cli.Post(endpoint_.path_prefix + "/chat/completions", headers_for(cfg_), body_text, "application/json"); };
+  auto res = post();
+  // The hosted API allows a few requests per minute: wait for the next slot instead of failing the build.
+  for (int i = 0; i < 6 && res && res->status == 429; ++i) {
+    std::this_thread::sleep_for(cfg_.rate_limit_wait);
+    res = post();
+  }
   check(res, "chat/completions");
   json body = json::parse(res->body, nullptr, false);
   if (body.is_discarded()) throw VlmError(VlmError::Kind::Protocol, "chat/completions returned invalid JSON");

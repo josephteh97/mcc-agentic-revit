@@ -19,6 +19,13 @@ std::string lower(std::string s) {
 }
 }  // namespace
 
+bool is_chat_model(const std::string& id) {
+  const std::string s = lower(id);
+  for (const char* other : {"embed", "bge-", "rerank", "guard", "specdecoder"})
+    if (s.find(other) != std::string::npos) return false;
+  return true;
+}
+
 std::string probe_image_png() {
   drawing::Image img{256, 256, std::vector<std::uint8_t>(256 * 256 * 4, 255)};
   for (int y = 64; y < 192; ++y)
@@ -33,7 +40,7 @@ std::string probe_image_png() {
 
 std::string CapabilityReport::summary() const {
   if (!reachable) return "Agent offline: model endpoint not reachable";
-  if (!model_present) return std::format("Agent offline: model '{}' is not available (ollama pull {})", model, model);
+  if (!model_present) return std::format("Agent offline: model '{}' is not offered by the endpoint", model);
   if (!text_ok) return std::format("Agent offline: '{}' did not answer the text check", model);
   return std::format("Agent: {} | vision {} | tools {} ({})", model, vision_ok ? "yes" : "NO", tools_ok ? "native" : "fallback",
                      to_string(mode));
@@ -55,7 +62,8 @@ CapabilityReport probe_capabilities(const VlmClient& client) {
   };
 
   try {
-    auto models = client.list_models();
+    r.models = client.list_models();
+    const auto& models = r.models;
     r.reachable = true;
     r.model_present = std::find(models.begin(), models.end(), r.model) != models.end() ||
                       std::find(models.begin(), models.end(), r.model + ":latest") != models.end();

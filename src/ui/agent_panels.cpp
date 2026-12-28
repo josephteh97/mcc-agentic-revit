@@ -393,7 +393,7 @@ void StudioApp::start_build(bool resume) {
                             ? agent::JobRunner::report_text(runner.report(job_id))
                         : outcome == agent::JobRunner::Outcome::Paused
                             ? "Build paused. Press Resume to continue."
-                            : "The model stopped responding, so the build is paused (no work was lost). Check Ollama, then press Resume.";
+                            : "The model stopped responding, so the build is paused (no work was lost). Check the log, your connection and the API key, then press Resume.";
       post_chat_async("agent", msg);
     } catch (const std::exception& ex) {
       post_chat_async("system", std::string("Build stopped: ") + ex.what());

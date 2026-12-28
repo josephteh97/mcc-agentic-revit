@@ -66,6 +66,30 @@ TEST(VlmClient, KeyedServersUseChatTemplateThinking) {
   }
 }
 
+TEST(VlmClient, WaitsWhenRateLimited) {
+  httplib::Server srv;
+  std::atomic<int> calls = 0;
+  srv.Post("/v1/chat/completions", [&](const httplib::Request&, httplib::Response& res) {
+    if (++calls < 3) res.status = 429;
+    else res.set_content(reply_text("ok").dump(), "application/json");
+  });
+  const int port = srv.bind_to_any_port("127.0.0.1");
+  std::thread t([&] { srv.listen_after_bind(); });
+  srv.wait_until_ready();
+  VlmConfig cfg{.base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1", .rate_limit_wait = std::chrono::milliseconds(1)};
+  std::string reply;
+  EXPECT_NO_THROW(reply = VlmClient(cfg).chat({ChatMessage::user("hi")}).content);
+  srv.stop();
+  t.join();
+  EXPECT_EQ(reply, "ok");
+  EXPECT_EQ(calls, 3);
+}
+
+TEST(Probe, ModelListHidesNonChatModels) {
+  EXPECT_TRUE(is_chat_model("aisingapore/Qwen-SEA-LION-v5-27B"));
+  for (const char* id : {"aisingapore/SEA-Guard", "BAAI/bge-m3", "aisingapore/SEA-LION-ModernBERT-Embedding-600M"}) EXPECT_FALSE(is_chat_model(id)) << id;
+}
+
 TEST(VlmClient, ParseResponse) {
   auto r = VlmClient::parse_response(reply_text("<think>hmm, columns</think>\n\nC1 is 800x800."));
   EXPECT_EQ(r.content, "C1 is 800x800.");
@@ -104,7 +128,7 @@ TEST(Probe, ModelMissing) {
   auto r = probe_capabilities(VlmClient(srv.config("test-model")));
   EXPECT_TRUE(r.reachable);
   EXPECT_FALSE(r.model_present);
-  EXPECT_NE(r.summary().find("ollama pull test-model"), std::string::npos);
+  EXPECT_NE(r.summary().find("'test-model' is not offered"), std::string::npos);
 }
 
 TEST(Probe, FullCapabilities) {

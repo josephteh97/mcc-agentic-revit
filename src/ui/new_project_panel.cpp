@@ -81,19 +81,21 @@ void StudioApp::draw_new_project() {
 
   // 3. model
   ImGui::Spacing();
-  ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.55f, 1), "3. Agent model (Ollama)");
-  std::vector<std::string> presets;
-  for (const char* key : {"model", "target_model"}) {
-    std::string m = config_.raw.value("vlm", nlohmann::json::object()).value(key, std::string{});
-    if (!m.empty() && std::find(presets.begin(), presets.end(), m) == presets.end()) presets.push_back(m);
-  }
-  if (std::find(presets.begin(), presets.end(), vlm_cfg_.model) == presets.end()) presets.insert(presets.begin(), vlm_cfg_.model);
-  for (const auto& m : presets) {
+  ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.55f, 1), "3. Agent model");
+  ImGui::SameLine();
+  ImGui::TextDisabled("from %s", vlm_cfg_.base_url.c_str());
+  std::vector<std::string> choices{vlm_cfg_.model};
+  if (capabilities_)
+    for (const auto& m : capabilities_->models)
+      if (m != vlm_cfg_.model && agent::is_chat_model(m)) choices.push_back(m);
+  for (const auto& m : choices) {
     if (ImGui::RadioButton(m.c_str(), m == np_.model)) std::snprintf(np_.model, sizeof np_.model, "%s", m.c_str());
   }
   ImGui::SetNextItemWidth(-140);
   ImGui::InputText("Other model", np_.model, sizeof np_.model);
-  ImGui::TextDisabled("Small models (4B) are quick but miss much; the 27B builds far more but takes many hours on this PC's CPU.");
+  if (probing_) ImGui::TextDisabled("Checking the model and loading the list...");
+  else if (capabilities_ && !capabilities_->online()) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "%s", capabilities_->summary().c_str());
+  else ImGui::TextDisabled("The agent needs a model that reads images. The drawings are sent to this server.");
 
   // 4. go
   ImGui::Spacing();

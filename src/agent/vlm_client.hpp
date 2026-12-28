@@ -16,6 +16,7 @@ struct VlmConfig {
   std::string model = "qwen3.5:4b";
   std::string api_key;  // optional bearer token (hosted endpoints)
   std::chrono::seconds timeout{600};
+  std::chrono::milliseconds rate_limit_wait{12000};  // pause before retrying after HTTP 429
   double temperature = 0.2;
   bool think = false;  // ask thinking models to skip long reasoning (Ollama honours "think": false)
   // Context window in tokens (0 = the server's default). Ollama's /v1 endpoint ignores per-request

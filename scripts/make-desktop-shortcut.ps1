@@ -1,7 +1,7 @@
 # Puts an "MCC BIM Studio" shortcut on the desktop that runs "Start MCC BIM Studio.cmd" (New Project window).
 $root = Split-Path $PSScriptRoot -Parent
 $target = Join-Path $root 'Start MCC BIM Studio.cmd'
-$exe = Join-Path $root 'build\x64-debug\Debug\MccBimStudio.exe'
+$exe = Join-Path $root 'build\x64-release\Release\MccBimStudio.exe'
 $link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MCC BIM Studio.lnk'
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
 $s.TargetPath = $target
