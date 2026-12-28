@@ -1,5 +1,7 @@
 #include "agent/tool_caller.hpp"
 
+#include "agent/context.hpp"
+
 #include <algorithm>
 #include <format>
 #include <set>
@@ -248,6 +250,7 @@ AgentAction ToolCaller::next(std::vector<ChatMessage>& history, const json& mcp_
     try {
       AgentAction a = attempt(history, mcp_tools, raw);
       a.attempts = attempt_no;
+      a.context_tokens = context_tokens(raw.usage);
       return a;
     } catch (const VlmError&) {
       throw;  // transport problems are the caller's to handle (offline, timeout)

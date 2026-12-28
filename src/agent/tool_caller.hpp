@@ -23,6 +23,7 @@ struct AgentAction {
   std::string error;  // why it failed (Failed)
   std::string notice; // told to the model after the results (e.g. its reply was cut off and only part of it ran)
   int attempts = 0;
+  int context_tokens = 0;  // context in use after this reply (0 = the server did not say)
 };
 
 class ToolCaller {

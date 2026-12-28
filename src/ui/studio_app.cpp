@@ -528,6 +528,8 @@ void StudioApp::new_project() {
   open_job_store();
   chat_.clear();
   qa_history_.clear();
+  chat_context_ = 0;
+  build_context_ = 0;
   release_attachment_textures();
   composing_.clear();
   attachments_.clear();
@@ -576,6 +578,8 @@ void StudioApp::open_project(const fs::path& p) {
   render_opts_ = {};
   chat_.clear();
   qa_history_.clear();
+  chat_context_ = 0;
+  build_context_ = 0;
   release_attachment_textures();
   composing_.clear();
   attachments_.clear();

@@ -3,6 +3,7 @@
 // thread only through the MCP dispatcher, and posts UI updates back the same way.
 #include <imgui.h>
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <map>
@@ -10,6 +11,7 @@
 #include <spdlog/spdlog.h>
 
 #include "agent/agent_loop.hpp"
+#include "agent/context.hpp"
 #include "agent/job_runner.hpp"
 #include "agent/prompts.hpp"
 #include "core/utf8.hpp"
@@ -150,7 +152,7 @@ void StudioApp::send_chat(const std::string& text) {
   for (std::size_t i = chat_.size() > 8 ? chat_.size() - 8 : 0; i < chat_.size(); ++i)
     if (chat_[i].role == "you" || chat_[i].role == "agent") recent += chat_[i].role + ": " + chat_[i].text.substr(0, 400) + "\n";
   revising_ = false;
-  agent_thread_ = std::thread([this, text, caps = *capabilities_, vlm = vlm_cfg_, max_steps, threshold, project, maybe_teaching, previous,
+  agent_thread_ = std::thread([this, text, compact_at = compact_threshold(), caps = *capabilities_, vlm = vlm_cfg_, max_steps, threshold, project, maybe_teaching, previous,
                                open, recent] {
     try {
       agent::VlmClient client(vlm);
@@ -188,8 +190,18 @@ void StudioApp::send_chat(const std::string& text) {
         pc.sheets = mcp_->call_tool("list_sheets", json::object()).value("structuredContent", json::object());
         qa_history_.push_back(agent::ChatMessage::system(agent::system_prompt(pc)));
       }
-      // Keep the conversation bounded: drop the oldest turns, cutting only at a user question.
-      if (qa_history_.size() > 60) {
+      if (compact_at > 0 && chat_context_ >= compact_at) {
+        try {
+          agent::compact_history(client, qa_history_);
+          chat_context_ = 0;
+          post_chat_async("system", "The context was getting full, so older messages were summarised.");
+        } catch (const std::exception& ex) {
+          post_chat_async("system", std::string("Could not summarise the conversation (it goes on in full): ") + ex.what());
+        }
+      }
+      // No token counts from the server: keep the conversation bounded by dropping the oldest turns, cutting
+      // only at a user question.
+      if (chat_context_ == 0 && qa_history_.size() > 60) {
         std::size_t cut = qa_history_.size() - 30;
         while (cut < qa_history_.size() && !(qa_history_[cut].role == "user" && qa_history_[cut].images_png.empty())) ++cut;
         if (cut < qa_history_.size()) qa_history_.erase(qa_history_.begin() + 1, qa_history_.begin() + cut);
@@ -206,6 +218,9 @@ void StudioApp::send_chat(const std::string& text) {
       }
       qa_history_.push_back(agent::ChatMessage::user(question));
       agent::LoopEvents ev;
+      ev.on_context = [this](int tokens) { chat_context_ = tokens; };
+      ev.compact_at = compact_at;
+      ev.keep_message = qa_history_.size() - 1;
       ev.on_tool = [this](const agent::ToolCall& c, const json& res) {
         std::string args = c.arguments.dump();
         if (args.size() > 160) args = args.substr(0, 160) + "...";
@@ -337,6 +352,8 @@ void StudioApp::start_build(bool resume) {
   agent::RunnerConfig cfg;
   cfg.max_steps_per_item = config_.get<int>("/agent/max_tool_steps_per_item"_json_pointer, 12);
   cfg.max_tokens_per_turn = config_.get<int>("/agent/max_tokens_per_turn"_json_pointer, 1024);
+  cfg.compact_at = compact_threshold();
+  build_context_ = 0;
   cfg.assumed_storey_height_mm = config_.get<double>("/agent/assumed_storey_height_mm"_json_pointer, 4000.0);
   cfg.confidence_threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
   cfg.project_name = project_name();
@@ -350,6 +367,7 @@ void StudioApp::start_build(bool resume) {
     try {
       agent::VlmClient client(vlm);
       agent::RunnerHooks h;
+      h.on_context = [this](int tokens) { build_context_ = tokens; };
       h.log = [this](const std::string& m) {
         try {
           dispatcher_.call_sync([&] {
@@ -411,6 +429,49 @@ void StudioApp::start_build(bool resume) {
 
 // ---------------- panels ----------------
 
+int StudioApp::context_window() const {
+  return agent::context_window_for(config_.raw.value("agent", json::object()).value("context_window", json()), vlm_cfg_.model, vlm_cfg_.num_ctx);
+}
+
+int StudioApp::compact_threshold() const {
+  return int(context_window() * std::clamp(config_.get<double>("/agent/compact_at"_json_pointer, 0.7), 0.0, 0.95));
+}
+
+// A bar with the tokens in use: green, then amber near the automatic compaction, then red.
+void StudioApp::draw_context_meter(int used, const char* what) {
+  const int window = context_window();
+  const int limit = compact_threshold();
+  auto k = [](int n) { return n < 1000 ? std::to_string(n) : std::format("{:.1f}k", n / 1000.0); };
+  std::string label = used <= 0      ? std::format("{}: shown after the next reply", what)
+                      : window <= 0 ? std::format("{}: {} tokens", what, k(used))
+                                    : std::format("{}: {} / {} ({:.0f}%)", what, k(used), k(window), 100.0 * used / window);
+  const float part = window > 0 ? std::clamp(float(used) / float(window), 0.0f, 1.0f) : 0.0f;
+  const ImVec4 col = limit > 0 && used >= limit         ? ImVec4(0.75f, 0.25f, 0.2f, 1)
+                     : limit > 0 && used >= limit * 0.8 ? ImVec4(0.7f, 0.5f, 0.15f, 1)
+                                                        : ImVec4(0.2f, 0.5f, 0.3f, 1);
+  ImGui::PushStyleColor(ImGuiCol_PlotHistogram, col);
+  ImGui::ProgressBar(part, ImVec2(std::max(120.0f, ImGui::GetContentRegionAvail().x - 80), 0), label.c_str());
+  ImGui::PopStyleColor();
+  if (ImGui::IsItemHovered() && limit > 0)
+    ImGui::SetTooltip("Older messages are summarised automatically from %s tokens on.", k(limit).c_str());
+}
+
+void StudioApp::compact_chat() {
+  if (agent_busy_) return;
+  if (agent_thread_.joinable()) agent_thread_.join();
+  agent_busy_ = true;
+  agent_thread_ = std::thread([this, vlm = vlm_cfg_] {
+    try {
+      agent::compact_history(agent::VlmClient(vlm), qa_history_);
+      chat_context_ = 0;
+      post_chat_async("system", "Conversation compacted: the model now works from a summary.");
+    } catch (const std::exception& ex) {
+      post_chat_async("system", std::string("Could not compact the conversation (nothing was changed): ") + ex.what());
+    }
+    agent_busy_ = false;
+  });
+}
+
 void StudioApp::draw_chat() {
   if (!ImGui::Begin(kChat)) {
     ImGui::End();
@@ -431,6 +492,7 @@ void StudioApp::draw_chat() {
   ImGui::SameLine();
   if (ImGui::SmallButton("New conversation")) {
     qa_history_.clear();
+    chat_context_ = 0;
     post_chat("system", "Started a new conversation.");
   }
   ImGui::EndDisabled();
@@ -438,6 +500,14 @@ void StudioApp::draw_chat() {
     ImGui::SameLine();
     ImGui::TextColored(ImVec4(0.35f, 0.75f, 1, 1), "agent working...");
   }
+  draw_context_meter(chat_context_, "Context");
+  ImGui::SameLine();
+  // agent_busy_ is checked first: while it is set, the worker owns qa_history_
+  ImGui::BeginDisabled(agent_busy_ || probing_ || !capabilities_ || !capabilities_->online() || qa_history_.size() < 4);
+  if (ImGui::SmallButton("Compact")) compact_chat();
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("Replace the conversation the model sees by a summary. The chat on screen stays.");
   ImGui::Separator();
 
   const float input_h = ImGui::GetTextLineHeightWithSpacing() * 3.5f;
@@ -575,6 +645,7 @@ void StudioApp::draw_progress() {
   std::string summary = current_job_ ? std::format("Job {}:", current_job_) : "No build job yet.";
   for (const auto& [k, v] : counts) summary += std::format("  {} {}", v, k);
   ImGui::TextDisabled("%s", summary.c_str());
+  if (agent_busy_ && build_context_ > 0) draw_context_meter(build_context_, "Context, this item");
   if (!path_) ImGui::TextDisabled("(The project is saved automatically when a build starts, so it can resume after a crash.)");
 
   if (ImGui::BeginTable("##items", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {

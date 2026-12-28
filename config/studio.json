@@ -11,6 +11,12 @@
     "assumed_storey_height_mm": 4000,
     "max_tool_steps_per_item": 12,
     "max_tokens_per_turn": 1024,
+    "context_window": {
+      "aisingapore/Qwen-SEA-LION-v4.5-27B-IT": 262144,
+      "aisingapore/Qwen-SEA-LION-v5-27B": 262144,
+      "*": 32768
+    },
+    "compact_at": 0.7,
     "tool_mode": {
       "aisingapore/Gemma-SEA-LION-v4-4B-VL:q8_0": "json",
       "*": "auto"

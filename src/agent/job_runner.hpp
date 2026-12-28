@@ -24,6 +24,7 @@ namespace mcc::agent {
 
 struct RunnerConfig {
   int max_steps_per_item = 14;
+  int compact_at = 0;  // summarise an item's conversation from this many context tokens on (0 = never)
   int max_tokens_per_turn = 1024;  // one model turn; ~6 min at 2.7 tokens/s on CPU with a long prompt (0 = no cap)
   double confidence_threshold = 0.7;
   std::string project_name;
@@ -53,6 +54,7 @@ struct RunnerHooks {
   std::function<void()> checkpoint;  // persist the model (+ queue) after each item
   std::function<void(const WorkItem&)> item_changed;
   std::function<void(const ToolCall&, const nlohmann::json&)> on_tool;
+  std::function<void(int tokens)> on_context;  // context in use after each model reply
 };
 
 class JobRunner {

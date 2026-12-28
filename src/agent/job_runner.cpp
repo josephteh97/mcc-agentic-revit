@@ -510,6 +510,8 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
   bool tried_build = false;
   int built_so_far = 0;
   ev.max_total_rounds = 3 * cfg_.max_steps_per_item;
+  ev.on_context = hooks_.on_context;
+  ev.compact_at = cfg_.compact_at;
   if (!build_tool.empty())
     ev.made_progress = [&] {  // a round that added elements to this item does not use up the round limit
       int n = tool("query_elements", {{"step_id", item.key}, {"limit", 1}}).value("structuredContent", json::object()).value("count", 0);

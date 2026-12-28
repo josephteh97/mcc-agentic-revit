@@ -276,6 +276,8 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
   choice. Since 2026-12-28 the agent uses the hosted SEA-LION API
   (`vlm.timeout_s` 300; HTTP 429 waits 12 s and retries, up to 6 times).
 - Checked: the window renders (UI capture). Not yet clicked through by hand: Create with real drawings.
+- Context meter (2026-12-28): Chat shows the tokens in use against `agent.context_window` (per model), Progress shows
+  the current item. From `agent.compact_at` (0.7) on, older messages are summarised; "Compact" does it by hand.
 
 ### Memory retrieval (light RAG, 2026-12-09)
 

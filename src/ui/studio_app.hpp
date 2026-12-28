@@ -105,6 +105,10 @@ class StudioApp {
   void post_chat_async(const std::string& role, const std::string& text);  // worker threads
   void refresh_agent_cache(bool force = false);
   void draw_chat();
+  int context_window() const;  // tokens; 0 = unknown
+  int compact_threshold() const;
+  void draw_context_meter(int used, const char* what);
+  void compact_chat();
   void draw_progress();
   void draw_uncertainties();
 
@@ -183,6 +187,7 @@ class StudioApp {
   bool chat_scroll_ = false;
   char chat_input_[4096] = "";
   std::vector<agent::ChatMessage> qa_history_;  // touched only by the agent worker (agent_busy_ guards it)
+  std::atomic<int> chat_context_{0}, build_context_{0};  // context tokens in use (0 = not known yet)
   std::vector<agent::WorkItem> items_cache_;
   std::vector<agent::Uncertainty> open_cache_;
   double cache_time_ = -1;

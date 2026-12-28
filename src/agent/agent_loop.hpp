@@ -28,6 +28,12 @@ struct LoopEvents {
   // (a model that keeps building is not stopped), up to max_total_rounds (0 = max_steps) in all.
   std::function<bool()> made_progress;
   int max_total_rounds = 0;
+  // Context: on_context gets the tokens in use after each reply (0 after a compaction, until the next reply).
+  // From compact_at tokens on (0 = never), the conversation is summarised before the next request; the message
+  // at keep_message (the task) stays word for word.
+  std::function<void(int tokens)> on_context;
+  int compact_at = 0;
+  std::size_t keep_message = 1;
 };
 
 struct LoopResult {
@@ -41,7 +47,7 @@ const char* to_string(LoopResult::Status s);
 
 class AgentLoop {
  public:
-  AgentLoop(mcp::McpServer& server, const VlmClient& client, ToolMode mode) : server_(server), caller_(client, mode) {}
+  AgentLoop(mcp::McpServer& server, const VlmClient& client, ToolMode mode) : server_(server), client_(client), caller_(client, mode) {}
 
   // `history` starts with the system prompt and the user's request; it grows with the conversation.
   // Throws VlmError when the model endpoint fails (offline / timeout), so callers can pause.
@@ -60,6 +66,7 @@ class AgentLoop {
 
  private:
   mcp::McpServer& server_;
+  const VlmClient& client_;
   ToolCaller caller_;
 };
 

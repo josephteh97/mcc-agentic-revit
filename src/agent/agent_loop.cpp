@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <set>
 
+#include <spdlog/spdlog.h>
+
+#include "agent/context.hpp"
 #include "mcp/base64.hpp"
 
 namespace mcc::agent {
@@ -68,6 +71,9 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
   for (const auto& t : tools) offered.insert(t.value("name", ""));
   int nudges = 0;
   int idle = 0;  // rounds that count toward max_steps
+  int context = 0;
+  int compact_at = events.compact_at;
+  std::size_t keep = events.keep_message;
   const int total_cap = std::max(max_steps, events.max_total_rounds);
 
   for (r.steps = 0; idle < max_steps && r.steps < total_cap; ++r.steps) {
@@ -76,11 +82,27 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
       r.text = "cancelled";
       return r;
     }
+    if (compact_at > 0 && context >= compact_at) {
+      try {
+        compact_history(client_, history, keep);
+        if (keep > 0) keep = 1;  // the task now follows the system prompt
+        context = 0;
+        if (events.on_context) events.on_context(0);
+        if (events.on_note) events.on_note("(context was getting full: older messages were summarised)");
+      } catch (const std::exception& ex) {
+        spdlog::warn("could not compact the conversation: {}", ex.what());
+        compact_at = 0;  // go on with the full conversation
+      }
+    }
     if (events.on_round) {
       std::string say = events.on_round(idle, max_steps);
       if (!say.empty()) history.push_back(ChatMessage::user(say));
     }
     AgentAction a = caller_.next(history, tools);  // VlmError propagates
+    if (a.context_tokens > 0) {
+      context = a.context_tokens;
+      if (events.on_context) events.on_context(context);
+    }
     if (a.kind == AgentAction::Kind::Final) {
       caller_.record_results(history, a, {});
       if (events.on_final && nudges < events.max_nudges) {
