@@ -245,7 +245,7 @@ void StudioApp::sync_scene() {
   if (!renderer_.scene().bounds.valid() && scene.bounds.valid()) fit_pending_ = true;  // first elements appeared
   renderer_.upload(scene);
   uploaded_revision_ = doc_.revision();
-  if (render_opts_.selected && !doc_.find(render_opts_.selected)) render_opts_.selected = 0;
+  select(selection());  // drop what no longer exists
 }
 
 std::optional<std::string> StudioApp::render_png(const SnapshotRequest& req, std::string* error) {
@@ -757,6 +757,7 @@ void StudioApp::draw_menu() {
   if (!io.WantTextInput) {
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Z)) guarded(undo);
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Y)) guarded(redo);
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) delete_selected();
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_N)) guarded([&] { open_new_project_window(); });
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S)) guarded([&] {
       if (path_) save_project(*path_);
@@ -817,6 +818,7 @@ void StudioApp::draw_menu() {
   if (ImGui::BeginMenu("Edit")) {
     if (ImGui::MenuItem("Undo step", "Ctrl+Z", false, doc_.can_undo())) guarded(undo);
     if (ImGui::MenuItem("Redo step", "Ctrl+Y", false, doc_.can_redo())) guarded(redo);
+    if (ImGui::MenuItem("Delete selected", "Del", false, render_opts_.selected && !agent_busy_)) delete_selected();
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("View")) {
@@ -868,10 +870,12 @@ void StudioApp::draw_viewport() {
   ImGui::SameLine();
   if (ImGui::Button("Fit")) fit_pending_ = true;
   ImGui::SameLine();
+  delete_button("##view");
+  ImGui::SameLine();
   if (ImGui::Button("Capture view")) capture_3d_wanted_ = true;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach this view to the chat message; mark elements on it, then say what to change");
   ImGui::SameLine();
-  ImGui::TextDisabled("orange = Unverified, purple = Assumed, pink = is this what you meant?   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select");
+  ImGui::TextDisabled("orange = Unverified, purple = Assumed, pink = is this what you meant?   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select, Ctrl+click select more, Del delete");
 
   ImVec2 avail = ImGui::GetContentRegionAvail();
   int w = std::max(int(avail.x), 1), h = std::max(int(avail.y), 1);
@@ -938,11 +942,70 @@ void StudioApp::draw_viewport() {
         ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0).y == 0) {
       float nx = (io.MousePos.x - origin.x) / w * 2 - 1, ny = 1 - (io.MousePos.y - origin.y) / h * 2;
       auto hit = renderer_.pick(camera_.ray(nx, ny, float(w) / float(h)), render_opts_);
-      render_opts_.selected = hit.value_or(0);
+      if (!io.KeyCtrl) select(hit ? std::vector{*hit} : std::vector<model::ElementId>{});
+      else if (hit) toggle_selected(*hit);
     }
     if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F)) fit_pending_ = true;
   }
   ImGui::End();
+}
+
+std::vector<model::ElementId> StudioApp::selection() const {
+  std::vector<model::ElementId> ids;
+  if (render_opts_.selected) ids.push_back(render_opts_.selected);
+  ids.insert(ids.end(), render_opts_.also_selected.begin(), render_opts_.also_selected.end());
+  return ids;
+}
+
+void StudioApp::select(const std::vector<model::ElementId>& ids) {
+  render_opts_.selected = 0;
+  render_opts_.also_selected.clear();
+  for (auto id : ids) {
+    if (!doc_.find(id) || id == render_opts_.selected) continue;
+    if (!render_opts_.selected) render_opts_.selected = id;
+    else render_opts_.also_selected.insert(id);
+  }
+}
+
+void StudioApp::toggle_selected(model::ElementId id) {
+  std::vector<model::ElementId> ids = selection();
+  if (std::erase(ids, id) == 0) ids.insert(ids.begin(), id);  // the latest one is shown in Properties
+  select(ids);
+}
+
+void StudioApp::delete_button(const char* id) {
+  const std::size_t n = selection().size();
+  ImGui::PushID(id);
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.2f, 0.2f, 1));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.25f, 0.25f, 1));
+  ImGui::BeginDisabled(n == 0 || agent_busy_);
+  if (ImGui::Button(n > 1 ? std::format("Delete ({})###delete", n).c_str() : "Delete###delete")) delete_selected();
+  ImGui::EndDisabled();
+  ImGui::PopStyleColor(2);
+  ImGui::PopID();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("%s", agent_busy_ ? "The agent is working: press Pause in the Progress panel first."
+                            : n == 0   ? "Click an element in the 3D view first (Ctrl+click for more)."
+                                       : "Delete the selected elements (Del). Ctrl+Z brings them back.");
+}
+
+void StudioApp::delete_selected() {
+  const std::vector<model::ElementId> ids = selection();
+  if (ids.empty()) return;
+  if (agent_busy_) {  // the agent may be changing the same elements
+    post_chat("system", "The agent is working: press Pause in the Progress panel, then delete.");
+    return;
+  }
+  try {
+    const model::DeleteResult r = model::delete_elements(doc_, ids);
+    if (r.deleted) {
+      dirty_ = true;
+      log(std::format("Deleted {} element(s). Ctrl+Z brings them back.", r.deleted));
+    }
+    if (!r.errors.empty()) post_chat("system", std::format("{} element(s) could not be deleted: {}", r.errors.size(), r.errors.front()));
+  } catch (const std::exception& ex) {
+    post_chat("system", std::string("Could not delete: ") + ex.what());
+  }
 }
 
 void StudioApp::draw_properties() {
@@ -958,6 +1021,12 @@ void StudioApp::draw_properties() {
   }
   ImGui::Text("%s  #%llu", model::to_string(e->category()), static_cast<unsigned long long>(e->id));
   ImGui::TextDisabled("key: %s   level: %s", e->key.c_str(), level_of(*e));
+  if (!render_opts_.also_selected.empty()) ImGui::TextDisabled("(the first of %zu selected elements)", selection().size());
+  delete_button("##properties");
+  if (!doc_.find(render_opts_.selected)) {  // just deleted: e is gone
+    ImGui::End();
+    return;
+  }
   ImGui::SeparatorText("Data");
   ImGui::TextUnformatted(nlohmann::json(e->data).dump(2).c_str());
   ImGui::SeparatorText("Provenance");

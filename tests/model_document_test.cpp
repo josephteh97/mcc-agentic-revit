@@ -129,3 +129,27 @@ TEST(Document, DuplicateLevelNameRejected) {
   EXPECT_THROW(d.upsert("other", Level{"L1", 100}), ModelError);
   d.rollback_step();
 }
+
+TEST(Document, UserDeleteIsOneUndoableStep) {
+  auto d = storey();
+  d.begin_step("cols");
+  auto a = d.upsert("a", Column{"C1 800x800", "L1", "L2", {0, 0}});
+  auto b = d.upsert("b", Column{"C1 800x800", "L1", "L2", {8400, 0}});
+  d.commit_step();
+  const auto level = d.find_by_key("setup", "L2").value();
+
+  auto r = delete_elements(d, {level, a});  // b still stands on L2
+  EXPECT_EQ(r.deleted, 1u);
+  EXPECT_EQ(r.errors.size(), 1u);
+  EXPECT_EQ(d.find(a), nullptr);
+  EXPECT_NE(d.find(level), nullptr);
+
+  r = delete_elements(d, {level, b, a});  // a is already gone
+  EXPECT_EQ(r.deleted, 2u);
+  EXPECT_TRUE(r.errors.empty());
+  d.undo();
+  EXPECT_NE(d.find(level), nullptr);
+  EXPECT_NE(d.find(b), nullptr);
+  d.undo();
+  EXPECT_NE(d.find(a), nullptr);
+}

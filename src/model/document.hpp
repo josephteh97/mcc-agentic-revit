@@ -84,4 +84,12 @@ class Document {
   std::vector<Step> undo_, redo_;
 };
 
+struct DeleteResult {
+  std::size_t deleted = 0;
+  std::vector<std::string> errors;  // elements that had to stay (e.g. a level still in use), and why
+};
+// Deletes the elements as one undoable step; levels go last, so a level can go together with what stands on it.
+// Ids that no longer exist are ignored. Throws ModelError when a step is already open.
+DeleteResult delete_elements(Document& doc, const std::vector<ElementId>& ids);
+
 }  // namespace mcc::model

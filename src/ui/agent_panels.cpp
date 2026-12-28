@@ -691,7 +691,12 @@ void StudioApp::draw_uncertainties() {
     ImGui::TextUnformatted(u.question.c_str());
     if (!u.best_guess.empty()) ImGui::TextDisabled("best guess: %s", u.best_guess.c_str());
     ImGui::PopTextWrapPos();
-    if (!u.element_ids.empty() && ImGui::SmallButton("Select element")) render_opts_.selected = u.element_ids[0].get<model::ElementId>();
+    if (!u.element_ids.empty() && ImGui::SmallButton(u.element_ids.size() == 1 ? "Select element" : "Select elements")) {
+      std::vector<model::ElementId> ids;
+      for (const auto& id : u.element_ids)
+        if (id.is_number_integer()) ids.push_back(id.get<model::ElementId>());
+      select(ids);
+    }
     std::string sheet;
     for (const auto& e : u.evidence)
       if (e.is_object() && e.contains("sheet_id")) sheet = e["sheet_id"];

@@ -14,6 +14,7 @@ namespace mcc::ui {
 struct RenderOptions {
   std::string level_filter;  // empty = all levels
   model::ElementId selected = 0;
+  std::set<model::ElementId> also_selected;  // the rest of a multiple selection (Ctrl+click)
   std::set<model::ElementId> highlighted;  // elements the agent asks the user to confirm
   bool show_grids = true;
 };

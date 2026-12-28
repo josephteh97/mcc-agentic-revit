@@ -242,7 +242,7 @@ void Renderer::render(const OrbitCamera& cam, int w, int h, const RenderOptions&
     if (m.status == model::Status::Unverified) c = glm::mix(c, glm::vec4(1.0f, 0.55f, 0.1f, 1), 0.7f);  // orange: waiting for an answer
     if (m.status == model::Status::Assumed) c = glm::mix(c, glm::vec4(0.6f, 0.35f, 1.0f, 1), 0.75f);   // purple: nobody could confirm
     if (opts.highlighted.contains(m.id)) c = {1.0f, 0.25f, 0.85f, 1};  // "is this what you meant?"
-    if (m.id == opts.selected) c = {0.2f, 0.85f, 1.0f, 1};
+    if (m.id == opts.selected || opts.also_selected.contains(m.id)) c = {0.2f, 0.85f, 1.0f, 1};
     glUniform4fv(u_color_, 1, glm::value_ptr(c));
     // Slab tops coincide with beam tops at the level; push slabs back so beams win the depth test.
     const bool offset = m.category == Category::Slab;

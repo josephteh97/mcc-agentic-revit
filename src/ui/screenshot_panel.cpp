@@ -93,6 +93,7 @@ void StudioApp::capture_3d(int w, int h) {
   if (w < 8 || h < 8) return;
   RenderOptions ro = render_opts_;
   ro.highlighted.clear();
+  ro.also_selected.clear();
   ro.selected = 0;  // the selection colour would hide the element's own colour
   RenderTarget t;
   t.resize(w, h);

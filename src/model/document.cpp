@@ -290,4 +290,24 @@ void Document::redo() {
   undo_.push_back(std::move(s));
 }
 
+DeleteResult delete_elements(Document& doc, const std::vector<ElementId>& ids) {
+  if (doc.in_step()) throw ModelError("another change is still open");
+  DeleteResult r;
+  doc.begin_step("user-delete");
+  for (const bool levels : {false, true})
+    for (ElementId id : ids) {
+      const Element* e = doc.find(id);
+      if (!e || (e->category() == Category::Level) != levels) continue;
+      try {
+        doc.remove(id);
+        ++r.deleted;
+      } catch (const ModelError& ex) {
+        r.errors.push_back(ex.what());
+      }
+    }
+  if (r.deleted) doc.commit_step();
+  else doc.rollback_step();
+  return r;
+}
+
 }  // namespace mcc::model
