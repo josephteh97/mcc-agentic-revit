@@ -283,6 +283,9 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
 - Walls (2026-12-28, live run on TGCH-TD-S-200-L2, v5 397B): the "build NOW, guesses are fine" nudge made a wall on every
   grid line of a plan that only has a wall-thickness note, hiding the columns. Walls are no longer guessed; create_walls
   refuses grid-line walls from a build item. "Elements..." above the 3D view hides or selects a whole category.
+- Same place (2026-12-28): elements were matched by step + key only, so overlapping sheets (-00 overall, -01.. enlarged) and
+  confirmed corrections doubled them. The create tools now update what stands at the same place (user > Verified > higher
+  confidence). "Elements..." > "Select duplicates" cleans up older projects.
 
 ### Memory retrieval (light RAG, 2026-12-09)
 

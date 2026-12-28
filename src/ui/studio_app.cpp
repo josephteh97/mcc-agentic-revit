@@ -994,6 +994,14 @@ void StudioApp::draw_category_menu() {
     ImGui::EndDisabled();
     ImGui::PopID();
   }
+  ImGui::Separator();
+  if (ImGui::Button("Select duplicates")) {
+    const auto ids = model::duplicates(doc_);
+    select(ids);
+    log(ids.empty() ? "No two elements stand at the same place." : std::format("{} duplicate element(s) selected: press Delete to remove them.", ids.size()));
+    ImGui::CloseCurrentPopup();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Elements built twice at the same place. The better one of each pair is not selected.");
   ImGui::EndPopup();
 }
 

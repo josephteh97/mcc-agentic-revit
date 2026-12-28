@@ -30,6 +30,13 @@ struct Fixture : ::testing::Test {
   }
 };
 
+// The demo storey already has elements where some tests want to build.
+void clear(model::Document& doc, model::Category c) {
+  std::vector<model::ElementId> ids;
+  for (const auto* e : doc.elements(c)) ids.push_back(e->id);
+  model::delete_elements(doc, ids);
+}
+
 }  // namespace
 
 TEST(McpProtocol, InitializeAndNotifications) {
@@ -96,6 +103,7 @@ TEST_F(Fixture, WallTopMustBeAboveItsBase) {
 }
 
 TEST_F(Fixture, BatchPlacementReportsPerItemErrors) {
+  clear(doc, model::Category::Column);
   json r = call(server, "place_columns",
                 {{"step_id", "L1-extra"},
                  {"columns",
@@ -123,6 +131,7 @@ TEST_F(Fixture, BatchPlacementReportsPerItemErrors) {
 }
 
 TEST_F(Fixture, RerunSameStepIsIdempotent) {
+  clear(doc, model::Category::Beam);
   json args = {{"step_id", "beams-L2"},
                {"beams", {{{"type", "B1 400x700"}, {"level", "L2"}, {"start", {{"grid", {"A", "1"}}}}, {"end", {{"grid", {"B", "1"}}}}, {"key", "B-A1-B1"}}}}};
   auto before = doc.size();
@@ -219,4 +228,32 @@ TEST(WallGuard, AgentCannotTurnGridLinesIntoWalls) {
   EXPECT_TRUE(wall(2000, 3000, 5000, 0.3));  // a core wall off the grid may be a guess
   scope.clear();
   EXPECT_TRUE(wall(0, 0, 33600, 0.9));    // not the build agent: no limit
+}
+
+TEST(SamePlace, AnotherSheetOrTheUserEditsInsteadOfDoubling) {
+  model::Document doc;
+  mcp::McpServer server{"mcc-bim-studio", "test"};
+  mcp::register_model_tools(server, doc);
+  doc.begin_step("setup");
+  doc.upsert("L1", model::Level{"L1", 0});
+  doc.upsert("L2", model::Level{"L2", 6000});
+  for (double w : {500.0, 800.0, 1000.0})
+    doc.define_type({"C " + std::to_string(int(w)), model::Category::Column, {model::ProfileKind::Rectangle, w, w}});
+  doc.commit_step();
+  auto place = [&](const char* step, const char* type, double x, double confidence, const char* sheet) {
+    json r = call(server, "place_columns",
+                  {{"step_id", step}, {"confidence", confidence}, {"evidence", {{{"sheet_id", sheet}, {"quote", "C2"}}}},
+                   {"columns", {{{"type", type}, {"base_level", "L1"}, {"top_level", "L2"}, {"x", x}, {"y", 0}, {"key", std::string("k-") + step}}}}});
+    return r["structuredContent"]["results"][0]["action"].get<std::string>();
+  };
+  auto type = [&] { return std::get<model::Column>(doc.elements(model::Category::Column).at(0)->data).type; };
+  EXPECT_EQ(place("sheet-00", "C 500", 0, 0.3, "S0"), "created");
+  EXPECT_EQ(place("sheet-01", "C 800", 40, 0.8, "S1"), "updated");  // the enlarged plan gives the size
+  EXPECT_EQ(type(), "C 800");
+  EXPECT_EQ(place("sheet-02", "C 500", 0, 0.3, "S2"), "kept");      // a guess does not undo it
+  EXPECT_EQ(place("lesson-1", "C 1000", 0, 0.75, "user"), "updated");  // the user knows better
+  EXPECT_EQ(place("sheet-03", "C 800", 0, 1.0, "S3"), "kept");
+  EXPECT_EQ(type(), "C 1000");
+  EXPECT_EQ(doc.elements(model::Category::Column).size(), 1u);
+  EXPECT_EQ(place("sheet-04", "C 800", 8400, 0.8, "S4"), "created");  // the next bay
 }

@@ -146,7 +146,7 @@ Vec2 resolve_point(const Document& doc, const json& p) {
 struct Upserted {
   ElementId id;
   std::string key;
-  const char* action;  // "created" | "updated" | "deleted"
+  const char* action;  // "created" | "updated" | "kept" | "deleted"
   std::string note = {};  // told back to the caller (e.g. why the element was marked Unverified)
 };
 
@@ -221,7 +221,16 @@ json run_batch(Document& doc, const json& args, const char* field, ModelToolHook
 
 
 Upserted upsert(Document& doc, const std::string& key, ElementData data, Provenance prov) {
-  bool existed = doc.find_by_key(doc.open_step_id(), key).has_value();
+  const bool existed = doc.find_by_key(doc.open_step_id(), key).has_value();
+  // Another sheet, or a correction, showing something that is already built: edit it, never build a second one.
+  if (const Element* twin = existed ? nullptr : find_at_same_place(doc, data)) {
+    const ElementId id = twin->id;
+    const std::string twin_key = twin->key;
+    if (!replaces(prov, twin->provenance))
+      return {id, twin_key, "kept", "already built here with better evidence: left as it is"};
+    doc.update(id, std::move(data), std::move(prov));
+    return {id, twin_key, "updated", "already built here: updated instead of building a second one"};
+  }
   ElementId id = doc.upsert(key, std::move(data), std::move(prov));
   return {id, key, existed ? "updated" : "created"};
 }
@@ -382,7 +391,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                        if (diagonal && p.status == Status::Verified) p.status = Status::Unverified;
                        Upserted r = upsert(*d, key, Beam{it["type"], lv, s, e, it.value("top_offset", 0.0)}, std::move(p));
                        if (diagonal)
-                         r.note = "this beam is not parallel to any grid line (diagonal across a bay?): marked Unverified. "
+                         r.note += std::string(r.note.empty() ? "" : "; ") + "this beam is not parallel to any grid line (diagonal across a bay?): marked Unverified. "
                                   "Beams usually run along a grid line between two intersections on it, e.g. "
                                   "start {\"grid\":[\"A\",\"1\"]}, end {\"grid\":[\"A\",\"2\"]}.";
                        return r;

@@ -453,6 +453,8 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
       "Work item '{}': {}.\n\n"
       "Build every {} shown on plan sheet {} for storey {}, with {}.\n"
       "Grid lines in the model: {}.\n"
+      "Other sheets may show the same area. Build every one you see here anyway: one that already stands at the same place is "
+      "updated, not doubled.\n"
       "{} types already defined: {}.\n\n"
       "{}{}"
       "Steps:\n"
@@ -517,33 +519,34 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
                                  : item.category == "Wall" ? "create_walls"
                                                            : "";
   bool tried_build = false;
-  int built_so_far = 0;
+  std::set<std::int64_t> placed;  // built by this item, or found already built at the same place
+  std::size_t placed_before = 0;
   ev.max_total_rounds = 3 * cfg_.max_steps_per_item;
   ev.on_context = hooks_.on_context;
   ev.compact_at = cfg_.compact_at;
   if (!build_tool.empty())
-    ev.made_progress = [&] {  // a round that added elements to this item does not use up the round limit
-      int n = tool("query_elements", {{"step_id", item.key}, {"limit", 1}}).value("structuredContent", json::object()).value("count", 0);
-      bool more = n > built_so_far;
-      built_so_far = std::max(built_so_far, n);
+    ev.made_progress = [&] {  // a round that placed more elements does not use up the round limit
+      const bool more = placed.size() > placed_before;
+      placed_before = placed.size();
       return more;
     };
   ev.on_tool = [&](const ToolCall& c, const json& res) {
     log(std::format("    {}{}", c.name, res.value("isError", false) ? " (error)" : ""));
-    if (c.name == build_tool) tried_build = true;
+    if (c.name == build_tool) {
+      tried_build = true;
+      for (const auto& row : res.value("structuredContent", json::object()).value("results", json::array()))
+        if (row.value("ok", false)) placed.insert(row.value("element_id", std::int64_t{0}));
+    }
     if (hooks_.on_tool) hooks_.on_tool(c, res);
   };
   if (!build_tool.empty()) {
     // Small models stop after announcing the work ("Now let's create the slabs"), or search until the
     // round limit. Send them back once to build with what they have; a guess is fine (it is Unverified).
-    auto built_in_step = [&] {
-      return tool("query_elements", {{"step_id", item.key}, {"limit", 1}}).value("structuredContent", json::object()).value("count", 0);
-    };
     ev.max_nudges = 1;
     ev.on_final = [&, build_tool](const std::string& text) -> std::string {
       std::string head = text.substr(0, std::min<std::size_t>(text.size(), 12));
       std::transform(head.begin(), head.end(), head.begin(), [](unsigned char c) { return char(std::toupper(c)); });
-      if (head.find("NONE") != std::string::npos || built_in_step() > 0) return {};
+      if (head.find("NONE") != std::string::npos || !placed.empty()) return {};
       log("    (nudged: nothing built yet)");
       if (item.category == "Wall")
         return std::format("You have not built any walls. If you saw walls drawn on sheet {}, call create_walls now with step_id \"{}\" for "
@@ -557,7 +560,7 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
           plural(item.category), item.sheet_id, plural(item.category), build_tool, item.key, plural(item.category));
     };
     ev.on_round = [&, build_tool](int step, int max_steps) -> std::string {
-      if (step != std::max(1, max_steps - 4) || tried_build || built_in_step() > 0) return {};
+      if (step != std::max(1, max_steps - 4) || tried_build || !placed.empty()) return {};
       log("    (nudged: rounds running out)");
       if (item.category == "Wall")
         return std::format("You have used {} of {} tool rounds and built nothing. Stop searching. Call create_walls now with step_id \"{}\" for "
@@ -585,6 +588,7 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
       unverified.push_back(e["id"]);
     } else if (st == "Unverified") unverified.push_back(e["id"]);
   }
+  built = std::max(built, int(placed.size()));  // those another sheet had already built count too
   if (!demote.empty()) {
     json r = tool("set_properties", {{"step_id", item.key}, {"updates", demote}});
     if (r.value("isError", false)) log("    could not mark the unfinished item's elements Unverified: " + AgentLoop::result_text(r));

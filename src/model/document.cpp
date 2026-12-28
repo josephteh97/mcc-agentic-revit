@@ -1,6 +1,7 @@
 #include "model/document.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace mcc::model {
@@ -308,6 +309,94 @@ DeleteResult delete_elements(Document& doc, const std::vector<ElementId>& ids) {
   if (r.deleted) doc.commit_step();
   else doc.rollback_step();
   return r;
+}
+
+namespace {
+
+constexpr double kSamePlace = 150;  // mm; parallel walls can stand close together
+
+bool near(Vec2 a, Vec2 b, double tolerance = kSamePlace) { return std::hypot(a.x - b.x, a.y - b.y) <= tolerance; }
+
+bool same_line(Vec2 a0, Vec2 a1, Vec2 b0, Vec2 b1) { return (near(a0, b0) && near(a1, b1)) || (near(a0, b1) && near(a1, b0)); }
+
+// Two real columns cannot overlap by half: closer than half the narrower side means the same column.
+double half_width(const Document& doc, const Column& c) {
+  const ElementType* t = doc.find_type(c.type);
+  if (!t) return kSamePlace;
+  return (t->profile.kind == ProfileKind::Circle ? t->profile.diameter : std::min(t->profile.width, t->profile.depth)) / 2;
+}
+
+struct Extent {
+  double x0 = 0, y0 = 0, x1 = 0, y1 = 0, area = 0;
+};
+Extent extent(const std::vector<Vec2>& p) {
+  Extent e{p[0].x, p[0].y, p[0].x, p[0].y, 0};
+  for (std::size_t i = 0; i < p.size(); ++i) {
+    const Vec2 a = p[i], b = p[(i + 1) % p.size()];
+    e = {std::min(e.x0, a.x), std::min(e.y0, a.y), std::max(e.x1, a.x), std::max(e.y1, a.y), e.area + (a.x * b.y - b.x * a.y) / 2};
+  }
+  e.area = std::abs(e.area);
+  return e;
+}
+
+bool same_place(const Document& doc, const ElementData& x, const ElementData& y) {
+  if (x.index() != y.index()) return false;
+  if (const auto* a = std::get_if<Column>(&x)) {
+    const auto& b = std::get<Column>(y);
+    return a->base_level == b.base_level && near(a->position, b.position, std::min(half_width(doc, *a), half_width(doc, b)));
+  }
+  if (const auto* a = std::get_if<Beam>(&x)) {
+    const auto& b = std::get<Beam>(y);
+    return a->level == b.level && std::abs(a->top_offset - b.top_offset) <= kSamePlace && same_line(a->start, a->end, b.start, b.end);
+  }
+  if (const auto* a = std::get_if<Wall>(&x)) {
+    const auto& b = std::get<Wall>(y);
+    return a->base_level == b.base_level && same_line(a->start, a->end, b.start, b.end);
+  }
+  if (const auto* a = std::get_if<Slab>(&x)) {
+    const auto& b = std::get<Slab>(y);
+    if (a->level != b.level || a->boundary.size() < 3 || b.boundary.size() < 3) return false;
+    const Extent p = extent(a->boundary), q = extent(b.boundary);
+    return near({p.x0, p.y0}, {q.x0, q.y0}) && near({p.x1, p.y1}, {q.x1, q.y1}) && std::abs(p.area - q.area) <= 0.05 * std::max(p.area, q.area);
+  }
+  return false;  // levels and grid lines have their own identity
+}
+
+bool said_by_user(const Provenance& p) {
+  return std::any_of(p.evidence.begin(), p.evidence.end(), [](const Evidence& e) { return e.sheet_id == "user"; });
+}
+
+}  // namespace
+
+const Element* find_at_same_place(const Document& doc, const ElementData& data, ElementId ignore) {
+  for (const Element* e : doc.elements())
+    if (e->id != ignore && same_place(doc, data, e->data)) return e;
+  return nullptr;
+}
+
+bool replaces(const Provenance& now, const Provenance& old) {
+  if (said_by_user(now) != said_by_user(old)) return said_by_user(now);
+  const bool now_ok = now.status == Status::Verified, old_ok = old.status == Status::Verified;
+  return now_ok != old_ok ? now_ok : now.confidence >= old.confidence;
+}
+
+std::vector<ElementId> duplicates(const Document& doc) {
+  std::vector<ElementId> out;
+  for (Category c : {Category::Column, Category::Beam, Category::Slab, Category::Wall}) {
+    std::vector<const Element*> kept;
+    for (const Element* e : doc.elements(c)) {
+      auto twin = std::find_if(kept.begin(), kept.end(), [&](const Element* k) { return same_place(doc, k->data, e->data); });
+      if (twin == kept.end()) {
+        kept.push_back(e);
+      } else if (replaces(e->provenance, (*twin)->provenance)) {
+        out.push_back((*twin)->id);
+        *twin = e;
+      } else {
+        out.push_back(e->id);
+      }
+    }
+  }
+  return out;
 }
 
 }  // namespace mcc::model

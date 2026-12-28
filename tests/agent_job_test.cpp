@@ -223,8 +223,8 @@ TEST(JobRunner, ResumeAfterCrashDoesNotDuplicate) {
   auto item = rig.store->next_pending(job);
   rig.store->set_item_status(item->id, "running");
   json partial = {{"step_id", item->key},
-                  {"columns", {{{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"x", 100}, {"y", 0}, {"key", "old-1"}},
-                               {{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"x", 200}, {"y", 0}, {"key", "old-2"}},
+                  {"columns", {{{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"x", 3000}, {"y", 0}, {"key", "old-1"}},
+                               {{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"x", 5000}, {"y", 0}, {"key", "old-2"}},
                                {{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"at_grid", {"A", "1"}}, {"key", "col-L2-A1"}}}}};
   rig.server.call_tool("place_columns", partial);
   ASSERT_EQ(rig.count(model::Category::Column), 3);
@@ -746,4 +746,18 @@ TEST(JobRunner, WallsLeaveTheColumnsAlone) {
   runner.run(job, pause);
   EXPECT_EQ(rig.count(model::Category::Column), 2);
   EXPECT_EQ(rig.count(model::Category::Wall), 1);
+}
+
+TEST(JobRunner, SheetShowingWhatIsAlreadyBuiltIsDoneNotNudged) {
+  Rig rig("mcc_job_overlap.mccbim");
+  MockServer srv(scripted);
+  rig.server.call_tool("place_columns", json::parse(columns_call("L2:Column:S0")));  // an overall plan built them first
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Column"});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.count(model::Category::Column), 2);
+  EXPECT_EQ(rig.store->items(job)[0].status, "done");
+  for (const auto& l : rig.logs) EXPECT_EQ(l.find("nudged"), std::string::npos) << l;
 }

@@ -92,4 +92,15 @@ struct DeleteResult {
 // Ids that no longer exist are ignored. Throws ModelError when a step is already open.
 DeleteResult delete_elements(Document& doc, const std::vector<ElementId>& ids);
 
+// The element that already stands where `data` would go (a column, beam, slab or wall of the same category on the
+// same level), or nullptr. Its type may differ: two sheets can show the same column with different detail.
+const Element* find_at_same_place(const Document& doc, const ElementData& data, ElementId ignore = 0);
+
+// Whether a new reading of an element should replace the old one: what the user said stays unless the user says
+// otherwise; then the better status wins, then the higher confidence (the newer one on a tie).
+bool replaces(const Provenance& now, const Provenance& old);
+
+// Elements to delete so that no two stand at the same place; the better reading of each stays.
+std::vector<ElementId> duplicates(const Document& doc);
+
 }  // namespace mcc::model

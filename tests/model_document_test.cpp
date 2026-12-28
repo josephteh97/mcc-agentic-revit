@@ -153,3 +153,30 @@ TEST(Document, UserDeleteIsOneUndoableStep) {
   d.undo();
   EXPECT_NE(d.find(a), nullptr);
 }
+
+TEST(Document, DuplicatesKeepTheBetterReading) {
+  auto d = storey();
+  d.begin_step("types");
+  d.define_type({"C2 500x500", Category::Column, {ProfileKind::Rectangle, 500, 500}});
+  d.commit_step();
+  auto prov = [](Status s, double c) {
+    Provenance p;
+    p.status = s;
+    p.confidence = c;
+    return p;
+  };
+  d.begin_step("sheet-00");
+  auto guess = d.upsert("a", Column{"C2 500x500", "L1", "L2", {0, 0}}, prov(Status::Unverified, 0.4));
+  auto beam = d.upsert("b", Beam{"B1 300x600", "L2", {0, 0}, {8400, 0}}, prov(Status::Verified, 0.9));
+  auto next = d.upsert("n", Column{"C2 500x500", "L1", "L2", {8400, 0}}, prov(Status::Verified, 0.9));
+  d.commit_step();
+  d.begin_step("sheet-01");
+  auto better = d.upsert("c", Column{"C1 800x800", "L1", "L2", {50, 0}}, prov(Status::Verified, 0.8));
+  auto worse = d.upsert("d", Beam{"B1 300x600", "L2", {8400, 0}, {0, 0}}, prov(Status::Unverified, 0.3));  // drawn the other way round
+  d.commit_step();
+  const auto dup = duplicates(d);
+  EXPECT_EQ(dup, (std::vector<ElementId>{guess, worse}));
+  delete_elements(d, dup);
+  for (auto id : {beam, next, better}) EXPECT_NE(d.find(id), nullptr);
+  EXPECT_TRUE(duplicates(d).empty());
+}
