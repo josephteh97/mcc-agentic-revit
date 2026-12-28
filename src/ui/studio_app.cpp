@@ -752,12 +752,12 @@ void StudioApp::draw_menu() {
       log(std::string("error: ") + ex.what());
     }
   };
-  auto undo = [&] { if (doc_.can_undo()) { doc_.undo(); dirty_ = true; } };
-  auto redo = [&] { if (doc_.can_redo()) { doc_.redo(); dirty_ = true; } };
+  auto undo = [&] { if (!agent_busy_ && doc_.can_undo()) { doc_.undo(); dirty_ = true; } };
+  auto redo = [&] { if (!agent_busy_ && doc_.can_redo()) { doc_.redo(); dirty_ = true; } };
   if (!io.WantTextInput) {
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Z)) guarded(undo);
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Y)) guarded(redo);
-    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) delete_selected();
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) delete_selected();
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_N)) guarded([&] { open_new_project_window(); });
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S)) guarded([&] {
       if (path_) save_project(*path_);
@@ -816,8 +816,8 @@ void StudioApp::draw_menu() {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("Edit")) {
-    if (ImGui::MenuItem("Undo step", "Ctrl+Z", false, doc_.can_undo())) guarded(undo);
-    if (ImGui::MenuItem("Redo step", "Ctrl+Y", false, doc_.can_redo())) guarded(redo);
+    if (ImGui::MenuItem("Undo step", "Ctrl+Z", false, !agent_busy_ && doc_.can_undo())) guarded(undo);
+    if (ImGui::MenuItem("Redo step", "Ctrl+Y", false, !agent_busy_ && doc_.can_redo())) guarded(redo);
     if (ImGui::MenuItem("Delete selected", "Del", false, render_opts_.selected && !agent_busy_)) delete_selected();
     ImGui::EndMenu();
   }

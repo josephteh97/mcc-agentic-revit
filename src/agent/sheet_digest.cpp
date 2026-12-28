@@ -91,6 +91,7 @@ std::string category_text_pattern(const std::string& category) {
 
 std::string sheet_digest(const json& hits, const GridFrame& frame, std::size_t max_lines) {
   if (!hits.is_array() || hits.empty()) return {};
+  constexpr std::size_t kMaxPlaces = 400;  // per text: a tender plan repeats one column mark hundreds of times
   constexpr double kMargin = 1500;  // mm past the outer grid lines still counts as "on the plan"
   struct Group {
     int count = 0;
@@ -135,7 +136,7 @@ std::string sheet_digest(const json& hits, const GridFrame& frame, std::size_t m
       }
       const auto& g = on[t];
       std::string where;
-      const std::size_t shown = std::min<std::size_t>(g.where.size(), 8);
+      const std::size_t shown = std::min<std::size_t>(g.where.size(), kMaxPlaces);
       for (std::size_t i = 0; i < shown; ++i) where += (i ? "; " : "") + g.where[i];
       if (g.where.size() > shown) where += std::format("; +{} more", g.where.size() - shown);
       out += std::format("- \"{}\" x{}: {}\n", t, g.count, where);

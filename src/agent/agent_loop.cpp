@@ -73,6 +73,7 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
   int idle = 0;  // rounds that count toward max_steps
   int context = 0;
   int compact_at = events.compact_at;
+  bool just_compacted = false;
   std::size_t keep = events.keep_message;
   const int total_cap = std::max(max_steps, events.max_total_rounds);
 
@@ -87,6 +88,7 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
         compact_history(client_, history, keep);
         if (keep > 0) keep = 1;  // the task now follows the system prompt
         context = 0;
+        just_compacted = true;
         if (events.on_context) events.on_context(0);
         if (events.on_note) events.on_note("(context was getting full: older messages were summarised)");
       } catch (const std::exception& ex) {
@@ -102,6 +104,8 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
     if (a.context_tokens > 0) {
       context = a.context_tokens;
       if (events.on_context) events.on_context(context);
+      if (just_compacted && context >= compact_at) compact_at = 0;  // the task alone is that big: compacting again cannot help
+      just_compacted = false;
     }
     if (a.kind == AgentAction::Kind::Final) {
       caller_.record_results(history, a, {});

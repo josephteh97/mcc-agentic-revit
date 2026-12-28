@@ -437,6 +437,8 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
   for (const auto& g : grid_q.value("elements", json::array())) grid_labels += (grid_labels.empty() ? "" : " ") + g["data"].value("label", "");
 
   const std::string digest = sheet_evidence(item);
+  // About 100 tokens per element, two calls per reply; small caps (local models) keep the old 5.
+  const int per_call = cfg_.max_tokens_per_turn > 0 ? std::clamp(cfg_.max_tokens_per_turn / 200, 5, 20) : 20;
   const std::string wall_rules =
       item.category != "Wall" ? ""
                               : "What counts as a wall: a solid or hatched band with two edges, one wall thickness apart, usually short and around "
@@ -456,7 +458,7 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
       "Steps:\n"
       "1. Find the {} on {}{}. Sizes must come from figured text.\n"
       "2. define_type once for each new type (name verbatim from the drawing, e.g. 'C1 800x800').\n"
-      "3. Call {} with step_id \"{}\". At most 5 elements per call: make several calls, one or two per reply. Give confidence "
+      "3. Call {} with step_id \"{}\". At most {} elements per call: make several calls, one or two per reply. Give confidence "
       "and evidence ONCE per call, at the top level; elements carry only their own fields. Use grid intersections where "
       "the element sits on the grid. Example (replace the <...>):\n{}\n"
       "4. Confidence below {:.2f} means Unverified; for anything you cannot establish call record_uncertainty with your best guess.\n"
@@ -469,7 +471,7 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
                        "or schedule, and crop_region at 200 DPI to read sizes and positions"
                      : ": start from the text above (it is already placed on the grid); search or crop only for what it leaves "
                        "unclear, and build as soon as you can",
-      tool_name, item.key, build_example(item, above), cfg_.confidence_threshold, plural(item.category));
+      tool_name, item.key, per_call, build_example(item, above), cfg_.confidence_threshold, plural(item.category));
 }
 
 std::string JobRunner::sheet_evidence(const WorkItem& item) {

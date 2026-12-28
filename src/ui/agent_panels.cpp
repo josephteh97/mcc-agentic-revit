@@ -152,8 +152,8 @@ void StudioApp::send_chat(const std::string& text) {
   for (std::size_t i = chat_.size() > 8 ? chat_.size() - 8 : 0; i < chat_.size(); ++i)
     if (chat_[i].role == "you" || chat_[i].role == "agent") recent += chat_[i].role + ": " + chat_[i].text.substr(0, 400) + "\n";
   revising_ = false;
-  agent_thread_ = std::thread([this, text, compact_at = compact_threshold(), caps = *capabilities_, vlm = vlm_cfg_, max_steps, threshold, project, maybe_teaching, previous,
-                               open, recent] {
+  agent_thread_ = std::thread([this, text, compact_at = compact_threshold(), caps = *capabilities_, vlm = vlm_cfg_, max_steps, threshold,
+                               project, maybe_teaching, previous, open, recent] {
     try {
       agent::VlmClient client(vlm);
       if (maybe_teaching) {

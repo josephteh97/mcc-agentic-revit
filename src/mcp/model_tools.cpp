@@ -412,7 +412,7 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                        std::string key = it.value("key", std::format("wall:{}:{},{}-{},{}", base, fmt_mm(s.x), fmt_mm(s.y), fmt_mm(e.x), fmt_mm(e.y)));
                        Provenance p = provenance_from(it, hooks->confidence_threshold);
                        // Live run (Qwen-SEA-LION v5 397B, tender plan without wall marks): a wall on every grid line.
-                       if (hooks->edit_scope && !hooks->edit_scope().empty()) {
+                       if (hooks->edit_scope && !hooks->edit_scope().empty()) {  // only for build items
                          const int crossed = crossings_along_grid(*d, s, e);
                          if (crossed >= 2)
                            throw ModelError("this wall runs along a grid line for 3 bays or more. Grid lines are not walls. If the drawing "

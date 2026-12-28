@@ -64,3 +64,22 @@ TEST(Context, LoopCompactsWhenFull) {
   EXPECT_EQ(h[1].content, "task");
   EXPECT_NE(h[2].content.find("SUMMARY"), std::string::npos);
 }
+
+TEST(Context, LoopDoesNotCompactForeverWhenTheTaskAloneIsTooBig) {
+  int summaries = 0, n = 0;
+  MockServer srv([&](const json& req) {
+    const bool summary = !req.contains("tools");
+    if (summary) ++summaries;
+    json r = summary ? reply_text("SUMMARY") : ++n < 5 ? reply_tool("nope", "{}") : reply_text("done");
+    r["usage"] = {{"prompt_tokens", 900}, {"completion_tokens", 10}};
+    return r;
+  });
+  mcc::mcp::McpServer server("test", "1");
+  VlmClient client(srv.config());
+  AgentLoop loop(server, client, ToolMode::ToolCalling);
+  std::vector<ChatMessage> h{ChatMessage::system("sys"), ChatMessage::user("task")};
+  LoopEvents ev;
+  ev.compact_at = 700;
+  EXPECT_EQ(loop.run(h, json::array({{{"name", "nope"}, {"inputSchema", {{"type", "object"}}}}}), 9, nullptr, ev).text, "done");
+  EXPECT_EQ(summaries, 1);
+}

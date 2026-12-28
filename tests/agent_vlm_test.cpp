@@ -308,6 +308,7 @@ TEST(NewProject, SafeNameAndPath) {
   using mcc::core::safe_project_name;
   EXPECT_EQ(safe_project_name("MRS level 2"), "MRS level 2");
   EXPECT_EQ(safe_project_name("  a/b:c?.mccbim "), "a-b-c-");
+  EXPECT_EQ(safe_project_name("a\\b|c"), "a-b-c");
   EXPECT_EQ(safe_project_name(" ... "), "");
   auto p = mcc::core::project_path_for("C:/projects", "Tower A");
   EXPECT_EQ(p.filename().string(), "Tower A.mccbim");

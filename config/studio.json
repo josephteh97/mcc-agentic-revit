@@ -14,6 +14,7 @@
     "context_window": {
       "aisingapore/Qwen-SEA-LION-v4.5-27B-IT": 262144,
       "aisingapore/Qwen-SEA-LION-v5-27B": 262144,
+      "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus-NVFP4": 262144,
       "*": 32768
     },
     "compact_at": 0.7,

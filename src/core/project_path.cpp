@@ -8,7 +8,7 @@ namespace mcc::core {
 
 std::string safe_project_name(const std::string& name) {
   std::string s;
-  for (unsigned char c : name) s += (c < 32 || std::string_view("<>:\"/\|?*").find(char(c)) != std::string_view::npos) ? '-' : char(c);
+  for (unsigned char c : name) s += (c < 32 || std::string_view("<>:\"/\\|?*").find(char(c)) != std::string_view::npos) ? '-' : char(c);
   auto trim = [](const std::string& t) {
     auto first = t.find_first_not_of(" ."), last = t.find_last_not_of(" .");
     return first == std::string::npos ? std::string{} : t.substr(first, last - first + 1);
