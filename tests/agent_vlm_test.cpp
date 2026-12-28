@@ -54,7 +54,7 @@ TEST(VlmClient, RequestFormat) {
   EXPECT_EQ(body["tools"][0]["function"]["name"], "place_columns");
   EXPECT_EQ(body["tools"][0]["function"]["parameters"]["required"][0], "columns");
   EXPECT_EQ(body["response_format"]["type"], "json_object");
-  EXPECT_THROW(VlmClient(VlmConfig{.base_url = "https://example.com/v1"}), VlmError);
+  EXPECT_NO_THROW(VlmClient(VlmConfig{.base_url = "https://example.com/v1"}));  // hosted endpoints
 }
 
 TEST(VlmClient, ParseResponse) {

@@ -63,8 +63,6 @@ VlmClient::VlmClient(VlmConfig cfg) : cfg_(std::move(cfg)) {
     endpoint_.scheme_host_port.replace(h + 3, 9, "127.0.0.1");
   endpoint_.path_prefix = path_start == std::string::npos ? "" : u.substr(path_start);
   while (!endpoint_.path_prefix.empty() && endpoint_.path_prefix.back() == '/') endpoint_.path_prefix.pop_back();
-  if (u.rfind("https://", 0) == 0)
-    throw VlmError(VlmError::Kind::Protocol, "https endpoints are not supported in this local build (use http://localhost)");
 }
 
 json VlmClient::build_request(const std::vector<ChatMessage>& messages, const ChatRequestOptions& opts) const {

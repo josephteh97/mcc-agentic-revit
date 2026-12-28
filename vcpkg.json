@@ -16,7 +16,12 @@
     "glad",
     "glm",
     "nlohmann-json",
-    "cpp-httplib",
+    {
+      "name": "cpp-httplib",
+      "features": [
+        "openssl"
+      ]
+    },
     "sqlitecpp",
     "spdlog",
     "gtest",

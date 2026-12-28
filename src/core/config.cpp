@@ -5,6 +5,8 @@
 
 #include <fstream>
 
+#include <spdlog/spdlog.h>
+
 namespace mcc::core {
 
 namespace fs = std::filesystem;
@@ -32,6 +34,15 @@ Config load_config(const fs::path& root) {
   std::ifstream f(root / "config" / "studio.json");
   if (f) c.raw = nlohmann::json::parse(f, nullptr, /*allow_exceptions=*/false);
   if (c.raw.is_discarded() || !c.raw.is_object()) c.raw = nlohmann::json::object();
+  // Private overrides (API key, hosted endpoint): gitignored, merged over studio.json.
+  std::ifstream lf(root / "config" / "studio.local.json");
+  if (lf) {
+    auto local = nlohmann::json::parse(lf, nullptr, /*allow_exceptions=*/false);
+    if (local.is_object())
+      c.raw.merge_patch(local);
+    else
+      spdlog::warn("config/studio.local.json is not a valid JSON object: ignored");
+  }
   return c;
 }
 

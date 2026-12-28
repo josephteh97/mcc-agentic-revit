@@ -23,6 +23,7 @@ struct Config {
 };
 
 // Loads <root>/config/studio.json; missing file yields an empty config (defaults apply).
+// Values in the gitignored <root>/config/studio.local.json, if present, override it.
 Config load_config(const std::filesystem::path& root);
 
 }  // namespace mcc::core
