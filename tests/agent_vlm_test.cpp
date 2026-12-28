@@ -57,6 +57,15 @@ TEST(VlmClient, RequestFormat) {
   EXPECT_NO_THROW(VlmClient(VlmConfig{.base_url = "https://example.com/v1"}));  // hosted endpoints
 }
 
+TEST(VlmClient, KeyedServersUseChatTemplateThinking) {
+  for (bool think : {false, true}) {
+    json body = VlmClient(VlmConfig{.api_key = "k", .think = think}).build_request({ChatMessage::user("hi")}, {});
+    EXPECT_EQ(body["chat_template_kwargs"]["enable_thinking"], think);
+    EXPECT_FALSE(body.contains("think"));
+    EXPECT_FALSE(body.contains("reasoning_effort"));
+  }
+}
+
 TEST(VlmClient, ParseResponse) {
   auto r = VlmClient::parse_response(reply_text("<think>hmm, columns</think>\n\nC1 is 800x800."));
   EXPECT_EQ(r.content, "C1 is 800x800.");

@@ -93,9 +93,12 @@ json VlmClient::build_request(const std::vector<ChatMessage>& messages, const Ch
     msgs.push_back(std::move(j));
   }
   json body = {{"model", cfg_.request_model()}, {"messages", msgs}, {"stream", false}, {"temperature", cfg_.temperature}};
-  // Thinking models otherwise spend the token budget on hidden reasoning. Ollama's /v1 endpoint
-  // ignores "think": false but honours reasoning_effort "none" (measured: 0.4 s vs 13 s for one word).
-  if (!cfg_.think) {
+  // Thinking models otherwise spend the token budget on hidden reasoning. Servers with an API key
+  // (hosted SEA-LION, vLLM) switch it through the chat template. Ollama's /v1 endpoint ignores
+  // "think": false but honours reasoning_effort "none" (measured: 0.4 s vs 13 s for one word).
+  if (!cfg_.api_key.empty()) {
+    body["chat_template_kwargs"] = {{"enable_thinking", cfg_.think}};
+  } else if (!cfg_.think) {
     body["reasoning_effort"] = "none";
     body["think"] = false;
   }
@@ -116,7 +119,8 @@ ChatResponse VlmClient::parse_response(const json& body) {
   auto close = content.find("</think>");
   if (open != std::string::npos && close != std::string::npos && close > open) r.reasoning = content.substr(open + 7, close - open - 7);
   r.content = strip_thinking(content);
-  if (msg.contains("reasoning") && msg["reasoning"].is_string()) r.reasoning = msg["reasoning"];
+  for (const char* key : {"reasoning", "reasoning_content"})  // the field name depends on the server
+    if (msg.contains(key) && msg[key].is_string()) r.reasoning = msg[key];
   r.finish_reason = choice.value("finish_reason", "");
   r.usage = body.value("usage", json::object());
   if (msg.contains("tool_calls") && msg["tool_calls"].is_array()) {
