@@ -166,6 +166,30 @@ bool off_grid_direction(const Document& doc, Vec2 s, Vec2 e) {
   return any_grid;
 }
 
+// How many other grid lines a wall drawn along a grid line crosses on its way (-1: it does not run along one).
+int crossings_along_grid(const Document& doc, Vec2 s, Vec2 e) {
+  const double dx = e.x - s.x, dy = e.y - s.y, len = std::hypot(dx, dy);
+  if (len < 1e-6) return -1;
+  constexpr double kNear = 100;  // mm
+  bool along = false;
+  int crossed = 0;
+  for (const Element* el : doc.elements(Category::Grid)) {
+    const auto& g = std::get<Grid>(el->data);
+    // signed distance of the grid line's ends from the wall's line
+    auto off = [&](Vec2 p) { return (dx * (p.y - s.y) - dy * (p.x - s.x)) / len; };
+    const double a = off(g.start), b = off(g.end);
+    if (std::abs(a) < kNear && std::abs(b) < kNear) {
+      along = true;
+    } else if ((a < 0) != (b < 0)) {
+      const double t = a / (a - b);
+      const Vec2 p{g.start.x + t * (g.end.x - g.start.x), g.start.y + t * (g.end.y - g.start.y)};
+      const double at = (dx * (p.x - s.x) + dy * (p.y - s.y)) / len;
+      if (at > kNear && at < len - kNear) ++crossed;
+    }
+  }
+  return along ? crossed : -1;
+}
+
 // Runs fn(item) per item, collecting per-item results; one failing item does not stop the batch.
 template <class Fn>
 json run_batch(Document& doc, const json& args, const char* field, ModelToolHooks& hooks, Fn&& fn) {
@@ -386,7 +410,18 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                        Vec2 s = resolve_point(*d, it["start"]), e = resolve_point(*d, it["end"]);
                        std::string base = it["base_level"];
                        std::string key = it.value("key", std::format("wall:{}:{},{}-{},{}", base, fmt_mm(s.x), fmt_mm(s.y), fmt_mm(e.x), fmt_mm(e.y)));
-                       return upsert(*d, key, Wall{it["type"], base, it["top_level"], s, e}, provenance_from(it, hooks->confidence_threshold));
+                       Provenance p = provenance_from(it, hooks->confidence_threshold);
+                       // Live run (Qwen-SEA-LION v5 397B, tender plan without wall marks): a wall on every grid line.
+                       if (hooks->edit_scope && !hooks->edit_scope().empty()) {
+                         const int crossed = crossings_along_grid(*d, s, e);
+                         if (crossed >= 2)
+                           throw ModelError("this wall runs along a grid line for 3 bays or more. Grid lines are not walls. If the drawing "
+                                            "really shows a wall here, build only the stretch that is drawn, bay by bay");
+                         if (crossed >= 0 && p.status == Status::Unverified)
+                           throw ModelError("a guessed wall on a grid line is not accepted: build it only if you saw it drawn there, with "
+                                            "evidence and the confidence that gives you; otherwise leave it out");
+                       }
+                       return upsert(*d, key, Wall{it["type"], base, it["top_level"], s, e}, std::move(p));
                      })};
                    }});
 

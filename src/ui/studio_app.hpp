@@ -126,6 +126,7 @@ class StudioApp {
   void draw_viewport();
   void draw_properties();
   void select(const std::vector<model::ElementId>& ids);  // replaces the selection; ids that are gone are skipped
+  void draw_category_menu();                              // show/hide and select all, per category
   void toggle_selected(model::ElementId id);              // Ctrl+click
   std::vector<model::ElementId> selection() const;
   void delete_button(const char* id);                     // disabled while the agent works

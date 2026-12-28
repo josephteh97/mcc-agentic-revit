@@ -215,7 +215,7 @@ void Renderer::upload(const model::SceneGeometry& scene) {
 }
 
 bool Renderer::visible(const model::ElementMesh& m, const RenderOptions& opts) const {
-  return opts.level_filter.empty() || m.level == opts.level_filter;
+  return !opts.hidden.contains(m.category) && (opts.level_filter.empty() || m.level == opts.level_filter);
 }
 
 void Renderer::render(const OrbitCamera& cam, int w, int h, const RenderOptions& opts) const {

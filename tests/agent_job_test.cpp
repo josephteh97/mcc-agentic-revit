@@ -735,3 +735,15 @@ TEST(ModelTools, DiagonalBeamIsMarkedUnverified) {
   EXPECT_EQ(status(0), model::Status::Verified);
   EXPECT_EQ(status(1), model::Status::Unverified);
 }
+
+TEST(JobRunner, WallsLeaveTheColumnsAlone) {
+  Rig rig("mcc_job_columns_stay.mccbim");
+  MockServer srv(scripted);
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Column", "Wall"});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.count(model::Category::Column), 2);
+  EXPECT_EQ(rig.count(model::Category::Wall), 1);
+}

@@ -280,6 +280,9 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
   the current item. From `agent.compact_at` (0.7) on, older messages are summarised; "Compact" does it by hand.
 - Delete (2026-12-28): select in the 3D view (Ctrl+click for more, or "Select elements" on a question), then Delete or Del;
   one undoable step, blocked while the agent works. Rerunning a work item still rebuilds that item from zero.
+- Walls (2026-12-28, live run on TGCH-TD-S-200-L2, v5 397B): the "build NOW, guesses are fine" nudge made a wall on every
+  grid line of a plan that only has a wall-thickness note, hiding the columns. Walls are no longer guessed; create_walls
+  refuses grid-line walls from a build item. "Elements..." above the 3D view hides or selects a whole category.
 
 ### Memory retrieval (light RAG, 2026-12-09)
 

@@ -437,6 +437,13 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
   for (const auto& g : grid_q.value("elements", json::array())) grid_labels += (grid_labels.empty() ? "" : " ") + g["data"].value("label", "");
 
   const std::string digest = sheet_evidence(item);
+  const std::string wall_rules =
+      item.category != "Wall" ? ""
+                              : "What counts as a wall: a solid or hatched band with two edges, one wall thickness apart, usually short and around "
+                                "lifts, stairs and shafts. These are NOT walls: grid lines (thin, ending in a labelled bubble), beams (they carry "
+                                "beam marks) and slab edges. A general note such as 'all walls 250 thk' gives the thickness, not a position. Look "
+                                "at each wall with crop_region before you build it. Never guess walls: a wall left out is easier to fix than one "
+                                "that is not there. Many plans show none.\n\n";
   const std::string tool_name = item.category == "Column" ? "place_columns" : item.category == "Beam" ? "create_beams" : item.category == "Slab" ? "create_slabs" : "create_walls";
   std::string where = vertical ? std::format("base level {} and top level {}", item.storey, above)
                                : std::format("level {} (top of {} at the level unless the drawing gives an offset)", item.storey, item.category == "Beam" ? "beam" : "slab");
@@ -445,7 +452,7 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
       "Build every {} shown on plan sheet {} for storey {}, with {}.\n"
       "Grid lines in the model: {}.\n"
       "{} types already defined: {}.\n\n"
-      "{}"
+      "{}{}"
       "Steps:\n"
       "1. Find the {} on {}{}. Sizes must come from figured text.\n"
       "2. define_type once for each new type (name verbatim from the drawing, e.g. 'C1 800x800').\n"
@@ -456,7 +463,7 @@ std::string JobRunner::element_instructions(const WorkItem& item, std::string* b
       "5. When done, reply with a one-line summary: how many you built and what was unclear. If the sheet shows no {}, reply NONE: <why>.",
       item.key, item.title, plural(item.category), item.sheet_id, item.storey, where, grid_labels.empty() ? "(none)" : grid_labels,
       item.category, types.empty() ? "(none)" : types.dump(),
-      digest.empty() ? std::string{} : "Already read from " + item.sheet_id + " for you:\n" + digest + "\n",
+      wall_rules, digest.empty() ? std::string{} : "Already read from " + item.sheet_id + " for you:\n" + digest + "\n",
       plural(item.category), item.sheet_id,
       digest.empty() ? ": search_text for their marks (e.g. type marks like C1, B2, W1, or 'COLUMN', 'BEAM'), read_text the legend "
                        "or schedule, and crop_region at 200 DPI to read sizes and positions"
@@ -536,6 +543,11 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
       std::transform(head.begin(), head.end(), head.begin(), [](unsigned char c) { return char(std::toupper(c)); });
       if (head.find("NONE") != std::string::npos || built_in_step() > 0) return {};
       log("    (nudged: nothing built yet)");
+      if (item.category == "Wall")
+        return std::format("You have not built any walls. If you saw walls drawn on sheet {}, call create_walls now with step_id \"{}\" for "
+                           "those only, with evidence. Do not guess walls and do not put walls on grid lines. If the sheet shows none, "
+                           "reply exactly: NONE: <why>.",
+                           item.sheet_id, item.key);
       return std::format(
           "You have not built any {} yet. If sheet {} shows {}, call {} NOW with step_id \"{}\" using what you already know "
           "(the text and grid positions in the first message). Give guesses confidence 0.3 so they are marked Unverified for "
@@ -545,6 +557,10 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
     ev.on_round = [&, build_tool](int step, int max_steps) -> std::string {
       if (step != std::max(1, max_steps - 4) || tried_build || built_in_step() > 0) return {};
       log("    (nudged: rounds running out)");
+      if (item.category == "Wall")
+        return std::format("You have used {} of {} tool rounds and built nothing. Stop searching. Call create_walls now with step_id \"{}\" for "
+                           "the walls you saw drawn, if any. Do not guess walls. If you saw none, reply exactly: NONE: <why>.",
+                           step, max_steps, item.key);
       return std::format(
           "You have used {} of {} tool rounds and built nothing. Stop searching. Call {} now with step_id \"{}\" for the "
           "{} you can place (confidence 0.3 for guesses), then reply with a one-line summary.",
@@ -589,7 +605,8 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
 JobRunner::ItemOutcome JobRunner::run_check(const WorkItem& item) {
   if (!client_ || !caps_.online() || !caps_.vision_ok) return {item_status::kSkipped, {{"summary", "the model cannot compare images"}}};
   json q = tool("query_elements", {{"category", item.category}, {"level", item.storey}, {"limit", 1}}).value("structuredContent", json::object());
-  if (q.value("count", 0) == 0) return {item_status::kSkipped, {{"summary", "nothing built to check"}}};
+  const int built = q.value("count", 0);
+  if (built == 0) return {item_status::kSkipped, {{"summary", "nothing built to check"}}};
   json snap = tool("snapshot_view", {{"level", item.storey}, {"plan", true}, {"width", 1024}, {"height", 1024}});
   if (snap.value("isError", false)) return {item_status::kSkipped, {{"summary", AgentLoop::result_text(snap)}}};
   json sheet = tool("render_sheet", {{"sheet_id", item.sheet_id}, {"dpi", 40}});
@@ -599,10 +616,11 @@ JobRunner::ItemOutcome JobRunner::run_check(const WorkItem& item) {
 
   std::string prompt = std::format(
       "Image 1 is structural plan sheet {} (storey {}). Image 2 is a top view of the 3D model built so far for storey {} "
-      "(grid lines in red). Compare only the {}. List {} that appear on the drawing but are missing from the model, and model "
+      "(grid lines in red). The model has {} of these {} on this storey; on a large plan each may be only a few pixels, so do not "
+      "say that all are missing. Compare only the {}. List {} that appear on the drawing but are missing from the model, and model "
       "elements that are not on the drawing. Reply with one JSON object: {{\"ok\": true|false, \"missing\": [\"description with grid "
       "location\"], \"extra\": [\"...\"]}}",
-      item.sheet_id, item.storey, item.storey, plural(item.category), plural(item.category));
+      item.sheet_id, item.storey, item.storey, built, plural(item.category), plural(item.category), plural(item.category));
   auto res = client_->chat({ChatMessage::user(prompt, images)}, {.json_mode = true, .max_tokens = 600});
   json j = json_object_in(res.content);
   if (!j.is_object()) {

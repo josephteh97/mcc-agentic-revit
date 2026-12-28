@@ -191,3 +191,32 @@ TEST_F(Fixture, ExportIfcTool) {
   EXPECT_TRUE(call(server, "export_ifc", {{"path", path.string()}})["isError"]);  // step open
   call(server, "rollback_step", json::object());
 }
+
+TEST(WallGuard, AgentCannotTurnGridLinesIntoWalls) {
+  model::Document doc;
+  mcp::McpServer server{"mcc-bim-studio", "test"};
+  mcp::ModelToolHooks hooks;
+  hooks.confidence_threshold = 0.7;
+  std::string scope = "L1:Wall:S1";
+  hooks.edit_scope = [&] { return scope; };
+  mcp::register_model_tools(server, doc, hooks);
+  doc.begin_step("setup");
+  doc.upsert("L1", model::Level{"L1", 0});
+  doc.upsert("L2", model::Level{"L2", 4000});
+  for (int i = 0; i < 5; ++i) doc.upsert("v" + std::to_string(i), model::Grid{std::to_string(i + 1), {i * 8400.0, -1000}, {i * 8400.0, 9400}});
+  doc.upsert("hA", model::Grid{"A", {-1000, 0}, {34600, 0}});
+  doc.define_type({"W 250", model::Category::Wall, {model::ProfileKind::Thickness, 0, 0, 0, 250}});
+  doc.commit_step();
+  auto wall = [&](double x0, double y, double x1, double confidence) {
+    json r = call(server, "create_walls",
+                  {{"step_id", "L1:Wall:S1"}, {"confidence", confidence}, {"evidence", {{{"sheet_id", "S1"}, {"quote", "RC WALL"}}}},
+                   {"walls", {{{"type", "W 250"}, {"base_level", "L1"}, {"top_level", "L2"}, {"start", {x0, y}}, {"end", {x1, y}}}}}});
+    return r["structuredContent"].value("ok_count", 0) == 1;
+  };
+  EXPECT_FALSE(wall(0, 0, 33600, 0.9));   // the whole grid line
+  EXPECT_FALSE(wall(0, 0, 8400, 0.3));    // a guess on a grid line
+  EXPECT_TRUE(wall(0, 0, 8400, 0.9));     // one bay, seen on the drawing
+  EXPECT_TRUE(wall(2000, 3000, 5000, 0.3));  // a core wall off the grid may be a guess
+  scope.clear();
+  EXPECT_TRUE(wall(0, 0, 33600, 0.9));    // not the build agent: no limit
+}

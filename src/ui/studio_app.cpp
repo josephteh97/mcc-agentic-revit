@@ -870,6 +870,8 @@ void StudioApp::draw_viewport() {
   ImGui::SameLine();
   if (ImGui::Button("Fit")) fit_pending_ = true;
   ImGui::SameLine();
+  draw_category_menu();
+  ImGui::SameLine();
   delete_button("##view");
   ImGui::SameLine();
   if (ImGui::Button("Capture view")) capture_3d_wanted_ = true;
@@ -965,6 +967,34 @@ void StudioApp::select(const std::vector<model::ElementId>& ids) {
     if (!render_opts_.selected) render_opts_.selected = id;
     else render_opts_.also_selected.insert(id);
   }
+}
+
+void StudioApp::draw_category_menu() {
+  if (ImGui::Button("Elements...")) ImGui::OpenPopup("##categories");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hide or select all columns, beams, slabs or walls");
+  if (!ImGui::BeginPopup("##categories")) return;
+  const std::string& level = render_opts_.level_filter;
+  ImGui::TextDisabled("%s", level.empty() ? "All levels" : level.c_str());
+  for (Category c : {Category::Column, Category::Beam, Category::Slab, Category::Wall}) {
+    std::vector<model::ElementId> ids;
+    for (const auto* e : doc_.elements(c))
+      if (level.empty() || level == level_of(*e)) ids.push_back(e->id);
+    ImGui::PushID(model::to_string(c));
+    bool shown = !render_opts_.hidden.contains(c);
+    if (ImGui::Checkbox(std::format("{} ({})###show", model::to_string(c), ids.size()).c_str(), &shown)) {
+      if (shown) render_opts_.hidden.erase(c);
+      else render_opts_.hidden.insert(c);
+    }
+    ImGui::SameLine(160);
+    ImGui::BeginDisabled(ids.empty());
+    if (ImGui::SmallButton("Select all")) {
+      select(ids);
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+  }
+  ImGui::EndPopup();
 }
 
 void StudioApp::toggle_selected(model::ElementId id) {

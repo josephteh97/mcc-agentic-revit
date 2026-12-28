@@ -17,6 +17,7 @@ struct RenderOptions {
   std::set<model::ElementId> also_selected;  // the rest of a multiple selection (Ctrl+click)
   std::set<model::ElementId> highlighted;  // elements the agent asks the user to confirm
   bool show_grids = true;
+  std::set<model::Category> hidden;  // categories not drawn (and not clickable)
 };
 
 // Colour + depth framebuffer used both for the viewport panel and for snapshots.
