@@ -18,19 +18,6 @@ using model::PropertyRow;
 
 namespace {
 
-struct Bold {
-  Bold() {
-#if IMGUI_VERSION_NUM >= 19200
-    if (theme().bold) ImGui::PushFont(theme().bold, 0.0f);  // 0 = keep the current size
-#else
-    if (theme().bold) ImGui::PushFont(theme().bold);
-#endif
-  }
-  ~Bold() {
-    if (theme().bold) ImGui::PopFont();
-  }
-};
-
 ImVec4 status_colour(model::Status s) {
   return s == model::Status::Verified ? ImVec4(0.47f, 0.82f, 0.55f, 1) : s == model::Status::Assumed ? ImVec4(0.72f, 0.6f, 1, 1) : ImVec4(1, 0.68f, 0.32f, 1);
 }
@@ -130,7 +117,7 @@ void draw_rows(const std::vector<PropertyRow>& rows, PropertiesState& st, bool l
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
     bool open;
     {
-      Bold bold;
+      const BoldText bold;
       open = ImGui::CollapsingHeader(g.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
     }
     ImGui::PopStyleVar();
@@ -190,12 +177,12 @@ void draw_properties_panel(model::Document& doc, const std::vector<ElementId>& s
   ImGui::TextDisabled("%s", model::family_name(doc, first).c_str());
   std::string new_type;
   if (type.empty()) {
-    Bold bold;
+    const BoldText bold;
     ImGui::TextUnformatted(st.category == Category::Grid ? std::get<model::Grid>(first.data).label.c_str() : std::get<model::Level>(first.data).name.c_str());
   } else {
     ImGui::BeginDisabled(act.locked);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    Bold bold;
+    const BoldText bold;
     if (ImGui::BeginCombo("##type", one_type ? type.c_str() : "Multiple types selected")) {
       for (const auto& name : model::types_of(doc, st.category))
         if (ImGui::Selectable(name.c_str(), one_type && name == type) && !(one_type && name == type)) new_type = name;
@@ -224,7 +211,7 @@ void draw_properties_panel(model::Document& doc, const std::vector<ElementId>& s
   ImGui::SetNextWindowSize({ImGui::GetFontSize() * 25, 0});
   if (ImGui::BeginPopupModal("Type Properties", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     {
-      Bold bold;
+      const BoldText bold;
       ImGui::TextUnformatted(type.c_str());
     }
     const std::size_t n = model::count_of_type(doc, type);
@@ -252,7 +239,7 @@ void draw_properties_panel(model::Document& doc, const std::vector<ElementId>& s
     bool open;
     {
       ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
-      Bold bold;
+      const BoldText bold;
       open = ImGui::CollapsingHeader("Drawing Reference", ImGuiTreeNodeFlags_DefaultOpen);
     }
     ImGui::PopStyleVar();

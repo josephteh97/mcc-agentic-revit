@@ -25,6 +25,9 @@ PlanResult plan_job(const nlohmann::json& sheet_infos, const nlohmann::json& mod
 // Storey order: basements (deepest first), then L1..Ln, then RF, then anything else alphabetically.
 bool storey_less(const std::string& a, const std::string& b);
 
+// "Beam" -> "beams"
+std::string plural(const std::string& category);
+
 inline const std::vector<std::string>& element_categories() {
   static const std::vector<std::string> c = {"Column", "Wall", "Beam", "Slab"};
   return c;

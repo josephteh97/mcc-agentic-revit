@@ -98,7 +98,6 @@ class JobRunner {
   void place_left_out_columns(const WorkItem& item, const SheetCheck& check);
   std::vector<std::string> loaded_drawings();  // sheet ids and drawing numbers
   void ask_for_missing_drawings();
-  std::string level_above(const std::string& storey);
   // Closes the open questions of items that `redone` accepts; they are asked again if they still hold.
   void close_questions(const std::function<bool(const WorkItem&)>& redone, const std::string& note, bool reviews = true);
 

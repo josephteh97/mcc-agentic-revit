@@ -348,8 +348,14 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
              if (p.kind == ProfileKind::Rectangle && (p.width <= 0 || p.depth <= 0)) throw ModelError("width and depth must be > 0");
              if (p.kind == ProfileKind::Circle && p.diameter <= 0) throw ModelError("diameter must be > 0");
              if (p.kind == ProfileKind::Thickness && p.thickness <= 0) throw ModelError("thickness must be > 0");
-             d->define_type(t);
-             results.push_back({{"index", i}, {"ok", true}, {"name", t.name}});
+             const ElementType* now = d->find_type(t.name);
+             const bool in_build = hooks->edit_scope && !hooks->edit_scope().empty();
+             if (now && now->by_user && in_build) {
+               results.push_back({{"index", i}, {"ok", true}, {"name", t.name}, {"note", "the user sized this type: left as it is"}, {"profile", now->profile}});
+             } else {
+               d->define_type(t);
+               results.push_back({{"index", i}, {"ok", true}, {"name", t.name}});
+             }
              ++ok;
            } catch (const std::exception& ex) {
              results.push_back({{"index", i}, {"ok", false}, {"error", ex.what()}});

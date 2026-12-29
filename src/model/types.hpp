@@ -44,6 +44,7 @@ struct ElementType {
   Category category = Category::Column;
   Profile profile;
   std::string material = "Concrete";
+  bool by_user = false;  // sized by the user in Properties: a build does not change it back
   bool operator==(const ElementType&) const = default;
 };
 

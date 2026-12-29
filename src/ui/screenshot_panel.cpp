@@ -19,6 +19,7 @@
 #include "ui/clipboard.hpp"
 #include "ui/studio_app.hpp"
 #include "ui/theme.hpp"
+#include "ui/texture.hpp"
 
 namespace mcc::ui {
 
@@ -30,32 +31,9 @@ namespace {
 constexpr const char* kChat = "Chat";
 constexpr std::size_t kMaxAttachments = 4;
 
-unsigned make_texture(const drawing::Image& img) {
-  unsigned tex = 0;
-  glGenTextures(1, &tex);
-  glBindTexture(GL_TEXTURE_2D, tex);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, img.width, img.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  return tex;
-}
-
-unsigned texture_from_png(const std::string& png) {
-  auto img = drawing::decode_png(png);
-  return img ? make_texture(*img) : 0;
-}
-
-void free_texture(unsigned& tex) {
-  if (tex) glDeleteTextures(1, &tex);
-  tex = 0;
-}
-
 std::string now_text() {
   return std::format("{:%Y-%m-%d %H:%M:%S}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
 }
-
-ImTextureRef tex_ref(unsigned tex) { return ImTextureRef(ImTextureID(std::uintptr_t(tex))); }
 
 // Draws the marks of an attachment over an image shown at `origin` with `scale` screen px per image px.
 void draw_marks(ImDrawList* dl, const std::vector<agent::Mark>& marks, ImVec2 origin, float scale, ImU32 colour) {

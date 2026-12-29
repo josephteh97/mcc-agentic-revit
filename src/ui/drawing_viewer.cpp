@@ -1,7 +1,7 @@
 #include "ui/drawing_viewer.hpp"
 #include "ui/theme.hpp"
+#include "ui/texture.hpp"
 
-#include <glad/glad.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -16,8 +16,7 @@ ImU32 kGridV = IM_COL32(60, 120, 255, 220), kGridH = IM_COL32(235, 60, 60, 220);
 }  // namespace
 
 void DrawingViewer::Tex::free() {
-  if (id) glDeleteTextures(1, &id);
-  id = 0;
+  free_texture(id);
   sheet.clear();
 }
 
@@ -29,14 +28,7 @@ void DrawingViewer::release() {
 }
 
 void DrawingViewer::upload(Tex& t, const drawing::RenderResult& r, const std::string& sheet) {
-  if (!t.id) glGenTextures(1, &t.id);
-  glBindTexture(GL_TEXTURE_2D, t.id);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, r.image.width, r.image.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, r.image.rgba.data());
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  upload_texture(t.id, r.image);
   t.sheet = sheet;
   t.region = r.region;
   t.px_per_pt = r.px_per_pt;
@@ -209,7 +201,7 @@ void DrawingViewer::canvas(mcp::DrawingContext& ctx, const std::function<void(co
   };
   auto paint = [&](const Tex& t) {
     if (!t.id || t.sheet != sheet_) return;
-    dl->AddImage(ImTextureRef(ImTextureID(std::uintptr_t(t.id))), to_screen(t.region[0], t.region[1]),
+    dl->AddImage(tex_ref(t.id), to_screen(t.region[0], t.region[1]),
                  to_screen(t.region[2], t.region[3]));
   };
   paint(base_);

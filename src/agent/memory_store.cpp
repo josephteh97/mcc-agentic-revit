@@ -41,8 +41,6 @@ std::set<std::string> words(const std::string& s) {
   return out;
 }
 
-std::string blob(const std::vector<float>& v) { return std::string(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(float)); }
-
 std::vector<float> unblob(const SQLite::Column& c) {
   if (c.isNull()) return {};
   const int n = c.getBytes();

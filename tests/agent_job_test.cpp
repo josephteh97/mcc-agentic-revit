@@ -950,6 +950,11 @@ TEST(MeasuredCheck, BeamsMatchHoweverTheyAreSplit) {
   EXPECT_EQ(c.built, 2);
   ASSERT_EQ(c.missing.size(), 1u);
   EXPECT_EQ(missing_text(c.missing), "B1 at A/1 to A/2");
+  json other = c.missing[0];
+  other["start"]["offset_mm"] = {40, 0};  // the same beam on a part plan at another scale
+  EXPECT_TRUE(same_drawn(c.missing[0], other));
+  other["start"]["offset_mm"] = {900, 0};
+  EXPECT_FALSE(same_drawn(c.missing[0], other));
 }
 
 TEST(JobRunner, ANewBuildClosesTheOldQuestionsAboutTheSameWork) {
@@ -991,6 +996,8 @@ TEST(MissingDrawings, FoundInTheNotesOfTheLoadedSheets) {
   loaded.push_back("tgch-td-s-100-sd-06_rev A");
   EXPECT_EQ(find_missing_drawings(hits, loaded).size(), 1u);
   EXPECT_FALSE(is_loaded("TGCH-TD-S-100-SD-0", {"TGCH-TD-S-100-SD-06"}));
+  EXPECT_TRUE(is_loaded("TGCH-TD-S-100-SD-06-A", {"TGCH-TD-S-100-SD-06"}));  // its revision
+  EXPECT_FALSE(is_loaded("TGCH-TD-S-100-SD-06-07", {"TGCH-TD-S-100-SD-06"}));
 }
 
 TEST(MissingDrawings, OneQuestionPerDrawingThatClosesWhenItArrives) {
@@ -1094,6 +1101,7 @@ TEST(Questions, TheAgentIsToldToFinishWhenNothingNewComes) {
 TEST(Questions, TheSameThingIsAskedOnce) {
   EXPECT_TRUE(same_question("What is the thickness of RS1 slab? See TGCH-TD-S-200-L1-00.", "What is the thickness of the RS1 slab? See TGCH-TD-S-200-L1-03."));
   EXPECT_FALSE(same_question("What is the thickness of RS1 slab?", "What is the thickness of NSP2 slab?"));
+  EXPECT_FALSE(same_question("Is the beam at P/17 one or two spans?", "Is the beam at Q/17 one or two spans?"));
   Rig rig("mcc_job_same.mccbim");
   auto job = rig.job_with({"Slab"});
   rig.jobs_ctx.job_id = job;

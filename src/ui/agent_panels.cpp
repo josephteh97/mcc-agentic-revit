@@ -716,11 +716,6 @@ void StudioApp::draw_uncertainties() {
       ImGui::EndPopup();
     }
   }
-  // The next small button on this line if it fits, else on a new one.
-  auto next_button = [](const char* label) {
-    const float width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
-    if (ImGui::GetItemRectMax().x + width < ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
-  };
   for (const auto& u : open_cache_) {
     ImGui::PushID(int(u.id));
     ImGui::Separator();
@@ -737,7 +732,7 @@ void StudioApp::draw_uncertainties() {
       select(ids);
     }
     if (u.kind == agent::kReviewKind) {
-      next_button("They are right");
+      flow_line("They are right");
       ImGui::BeginDisabled(agent_busy_);
       if (ImGui::SmallButton("They are right")) {
         std::vector<model::ElementId> ids;
@@ -765,23 +760,23 @@ void StudioApp::draw_uncertainties() {
     for (const auto& e : u.evidence)
       if (e.is_object() && e.contains("sheet_id")) sheet = e["sheet_id"];
     if (!sheet.empty() && drawings_.sheets.find(sheet)) {
-      if (!u.element_ids.empty() || wants_drawing) next_button("Show drawing");
+      if (!u.element_ids.empty() || wants_drawing) flow_line("Show drawing");
       if (ImGui::SmallButton("Show drawing")) {
         viewer_.show(sheet);
         ImGui::SetWindowFocus(kDrawings);
       }
     }
-    if (!u.element_ids.empty() || wants_drawing || (!sheet.empty() && drawings_.sheets.find(sheet))) next_button("Answer");
+    if (!u.element_ids.empty() || wants_drawing || (!sheet.empty() && drawings_.sheets.find(sheet))) flow_line("Answer");
     ImGui::BeginDisabled(agent_busy_);
     if (ImGui::SmallButton(answering_id_ == u.id ? "Answering..." : "Answer")) {
       answering_id_ = u.id;
       answer_buf_[0] = 0;
     }
-    next_button("Can't answer");
+    flow_line("Can't answer");
     if (ImGui::SmallButton("Can't answer")) cannot_answer(u);
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("The drawings and you don't have it: keep the agent's best guess, marked Assumed (purple)");
-    next_button("Dismiss");
+    flow_line("Dismiss");
     if (ImGui::SmallButton("Dismiss") && jobs_) {
       jobs_->resolve_uncertainty(u.id, "dismissed");
       cache_time_ = -1;

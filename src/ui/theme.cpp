@@ -23,6 +23,23 @@ ImFont* load(std::initializer_list<const char*> files, float size) {
 const Theme& theme() { return g_theme; }
 float px(float length) { return length * g_theme.scale; }
 
+BoldText::BoldText() {
+#if IMGUI_VERSION_NUM >= 19200
+  if (g_theme.bold) ImGui::PushFont(g_theme.bold, 0.0f);  // 0 = keep the current size
+#else
+  if (g_theme.bold) ImGui::PushFont(g_theme.bold);
+#endif
+}
+BoldText::~BoldText() {
+  if (g_theme.bold) ImGui::PopFont();
+}
+
+void flow_line(const char* next_label) {
+  const ImGuiStyle& s = ImGui::GetStyle();
+  const float w = ImGui::CalcTextSize(next_label, nullptr, true).x + s.FramePadding.x * 2 + s.ItemSpacing.x;
+  if (ImGui::GetItemRectMax().x + w < ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
+}
+
 void apply_theme(float scale) {
   g_theme.scale = scale;
   const float size = 16.0f * scale;

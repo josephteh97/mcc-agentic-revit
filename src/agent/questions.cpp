@@ -6,6 +6,7 @@
 #include <set>
 
 #include "agent/missing_drawings.hpp"
+#include "agent/planner.hpp"
 
 namespace mcc::agent {
 
@@ -14,18 +15,22 @@ using nlohmann::json;
 namespace {
 
 struct Words {
-  std::set<std::string> plain, exact;  // exact: marks and sizes, anything with a digit
+  std::set<std::string> plain, exact;  // exact: marks, sizes and grid labels, which must agree
 };
 Words words(const std::string& text) {
-  std::string t;
-  for (unsigned char c : text) t += char(std::toupper(c));
-  for (const auto& n : drawing_numbers(t))
+  std::string t = text;
+  for (const auto& n : drawing_numbers(text))
     for (auto at = t.find(n); at != std::string::npos; at = t.find(n)) t.erase(at, n.size());
   Words w;
   std::string word;
   auto flush = [&] {
     if (word.empty()) return;
-    (std::any_of(word.begin(), word.end(), [](unsigned char c) { return std::isdigit(c); }) ? w.exact : w.plain).insert(word);
+    // Anything with a digit, and short capitals: "P" and "AA" are grid lines, and P/17 is not Q/17.
+    const bool digit = std::any_of(word.begin(), word.end(), [](unsigned char c) { return std::isdigit(c); });
+    const bool label = word.size() <= 2 && std::all_of(word.begin(), word.end(), [](unsigned char c) { return std::isupper(c); });
+    if (digit || label) w.exact.insert(word);
+    std::transform(word.begin(), word.end(), word.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if (!digit && !label) w.plain.insert(word);
     word.clear();
   };
   for (unsigned char c : t) {
@@ -35,8 +40,6 @@ Words words(const std::string& text) {
   flush();
   return w;
 }
-
-std::string plural(const std::string& c) { return c == "Beam" ? "beams" : c == "Slab" ? "slabs" : c == "Wall" ? "walls" : "columns"; }
 
 void rewrite(Uncertainty& u, const WorkItem& item) {
   u.element_ids = json::array();

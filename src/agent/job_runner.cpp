@@ -21,14 +21,14 @@ using nlohmann::json;
 
 namespace {
 
-std::string plural(const std::string& c) {
-  return c == "Beam" ? "beams" : c == "Slab" ? "slabs" : c == "Wall" ? "walls" : c == "Grid" ? "grid lines" : c == "Level" ? "levels" : "columns";
-}
-
-std::string list_names(const json& arr, const char* field) {
-  std::string s;
-  for (const auto& x : arr) s += (s.empty() ? "" : ", ") + x.value(field, std::string{});
-  return s.empty() ? "(none)" : s;
+// The level over a storey: "" when it is the top one, nullopt when the storey is not in the model.
+std::optional<std::string> level_above(const json& model_summary, const std::string& storey) {
+  std::vector<std::pair<double, std::string>> levels;
+  for (const auto& l : model_summary.value("levels", json::array())) levels.push_back({l.value("elevation", 0.0), l.value("name", "")});
+  std::sort(levels.begin(), levels.end());
+  const auto here = std::find_if(levels.begin(), levels.end(), [&](const auto& l) { return l.second == storey; });
+  if (here == levels.end()) return std::nullopt;
+  return here + 1 == levels.end() ? std::string{} : (here + 1)->second;
 }
 
 struct StoreyName {
@@ -466,15 +466,12 @@ std::string JobRunner::level_instructions(const WorkItem& item) {
 
 std::string JobRunner::element_instructions(const WorkItem& item, std::string* blocker) {
   json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
-  std::vector<std::pair<double, std::string>> levels;
-  for (const auto& l : summary.value("levels", json::array())) levels.push_back({l.value("elevation", 0.0), l.value("name", "")});
-  std::sort(levels.begin(), levels.end());
-  auto here = std::find_if(levels.begin(), levels.end(), [&](auto& l) { return l.second == item.storey; });
-  if (here == levels.end()) {
+  const std::optional<std::string> next = level_above(summary, item.storey);
+  if (!next) {
     *blocker = std::format("Level '{}' does not exist, so nothing on {} can be built yet. Please give its elevation (mm).", item.storey, item.storey);
     return {};
   }
-  std::string above = (here + 1) != levels.end() ? (here + 1)->second : "";
+  const std::string& above = *next;
   const bool vertical = item.category == "Column" || item.category == "Wall";
   if (vertical && above.empty()) {
     *blocker = std::format("There is no level above {} for its columns and walls to reach. Please give the next level's name and elevation (mm).", item.storey);
@@ -562,20 +559,11 @@ std::optional<SheetCheck> JobRunner::measured_check(const WorkItem& item) {
   return c;
 }
 
-std::string JobRunner::level_above(const std::string& storey) {
-  json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
-  std::vector<std::pair<double, std::string>> levels;
-  for (const auto& l : summary.value("levels", json::array())) levels.push_back({l.value("elevation", 0.0), l.value("name", "")});
-  std::sort(levels.begin(), levels.end());
-  auto here = std::find_if(levels.begin(), levels.end(), [&](auto& l) { return l.second == storey; });
-  return here == levels.end() || here + 1 == levels.end() ? "" : (here + 1)->second;
-}
-
 void JobRunner::place_left_out_columns(const WorkItem& item, const SheetCheck& check) {
-  const std::string above = level_above(item.storey);
+  const json summary = tool("get_model_summary", json::object()).value("structuredContent", json::object());
+  const std::string above = level_above(summary, item.storey).value_or("");
   if (above.empty()) return;
-  const json types = tool("get_model_summary", json::object()).value("structuredContent", json::object()).value("types", json::array());
-  const json columns = columns_to_place(check, types, item.sheet_id, item.storey, above);
+  const json columns = columns_to_place(check, summary.value("types", json::array()), item.sheet_id, item.storey, above);
   if (columns.empty()) return;
   json r = tool("place_columns", {{"step_id", item.key}, {"columns", columns}});
   if (r.value("isError", false)) log("    could not place the left-out columns: " + AgentLoop::result_text(r).substr(0, 200));
@@ -770,7 +758,6 @@ JobRunner::ItemOutcome JobRunner::run_check(const WorkItem& item) {
   // later sheet often builds what an earlier one lacked.
   bool measured = false;
   std::vector<json> missing;
-  std::set<std::string> places;  // the overall and the part plans show the same element
   json evidence = json::array();
   for (const auto& w : store_.items(item.job_id)) {
     if (w.kind != "elements" || w.storey != item.storey || w.category != item.category) continue;
@@ -779,7 +766,8 @@ JobRunner::ItemOutcome JobRunner::run_check(const WorkItem& item) {
     measured = true;
     if (!c->missing.empty()) evidence.push_back({{"sheet_id", w.sheet_id}, {"item_id", w.id}});
     for (const auto& e : c->missing)
-      if (places.insert(missing_text({e})).second) missing.push_back(e);
+      if (std::none_of(missing.begin(), missing.end(), [&](const json& m) { return same_drawn(m, e); }))  // the overall and the part plans show the same element
+        missing.push_back(e);
   }
   if (measured) {
     if (missing.empty()) return {item_status::kDone, {{"summary", std::format("all measured {} on the drawings are in the model", plural(item.category))}, {"ok", true}}};

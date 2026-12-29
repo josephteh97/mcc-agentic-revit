@@ -24,6 +24,9 @@ SheetCheck check_against_model(const std::string& category, const nlohmann::json
 nlohmann::json columns_to_place(const SheetCheck& check, const nlohmann::json& types, const std::string& sheet_id, const std::string& base_level,
                                 const std::string& top_level);
 
+// The same element measured on two sheets; the offsets differ a little with the plot scale.
+bool same_drawn(const nlohmann::json& a, const nlohmann::json& b);
+
 // "C9 at 17/P, 18/P; C1 at 3/B +0/-170" (at most `limit` places).
 std::string missing_text(const std::vector<nlohmann::json>& missing, std::size_t limit = 12);
 

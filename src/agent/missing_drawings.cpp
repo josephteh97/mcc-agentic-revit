@@ -57,7 +57,10 @@ std::vector<std::string> drawing_numbers(const std::string& text) {
 }
 
 bool is_loaded(const std::string& number, const std::vector<std::string>& loaded) {
+  // A revision written behind the number ("...-SD-06-A", "...-SD-06-REV2") is the same drawing.
+  static const std::regex revision("-(REV\\d*|R\\d+|[A-Z]\\d?)$");
   const std::string n = upper(number);
+  if (const std::string plain = std::regex_replace(n, revision, ""); plain != n && std::count(plain.begin(), plain.end(), '-') >= 3 && is_loaded(plain, loaded)) return true;
   return std::any_of(loaded.begin(), loaded.end(), [&](const std::string& s) {
     const std::string id = upper(s);
     // Not in the middle of a longer number: S-100-SD-0 is not S-100-SD-06.

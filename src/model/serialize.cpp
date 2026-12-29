@@ -57,12 +57,14 @@ void from_json(const json& j, Profile& p) {
 
 void to_json(json& j, const ElementType& t) {
   j = {{"name", t.name}, {"category", to_string(t.category)}, {"profile", t.profile}, {"material", t.material}};
+  if (t.by_user) j["by_user"] = true;
 }
 void from_json(const json& j, ElementType& t) {
   t.name = j.at("name").get<std::string>();
   t.category = category_from(j.at("category"));
   t.profile = j.at("profile").get<Profile>();
   t.material = j.value("material", std::string("Concrete"));
+  t.by_user = j.value("by_user", false);
 }
 
 void to_json(json& j, const Evidence& e) {

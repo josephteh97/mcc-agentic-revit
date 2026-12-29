@@ -9,6 +9,8 @@
 
 #include "drawing/image.hpp"
 #include "ui/studio_app.hpp"
+#include "ui/texture.hpp"
+#include "ui/theme.hpp"
 
 namespace mcc::ui {
 
@@ -117,25 +119,11 @@ void StudioApp::draw_memory() {
         ImGui::PushID(int(e.id) + 1'000'000);
         ImGui::Separator();
         // thumbnail of the example crop
-        unsigned tex = 0;
-        if (auto it = memory_thumbs_.find(e.id); it != memory_thumbs_.end()) tex = it->second;
-        else if (auto png = memory_->image_png(e)) {
-          if (auto img = drawing::decode_png(*png)) {
-            glGenTextures(1, &tex);
-            glBindTexture(GL_TEXTURE_2D, tex);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, img->width, img->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img->rgba.data());
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            memory_thumbs_[e.id] = tex;
-          } else {
-            memory_thumbs_[e.id] = 0;
-          }
-        } else {
-          memory_thumbs_[e.id] = 0;
-        }
+        auto [thumb, is_new] = memory_thumbs_.try_emplace(e.id, 0u);
+        if (is_new) thumb->second = texture_from_png(memory_->image_png(e).value_or(""));
+        const unsigned tex = thumb->second;
         if (tex) {
-          ImGui::Image(ImTextureRef(ImTextureID(std::uintptr_t(tex))), ImVec2(72, 72));
+          ImGui::Image(tex_ref(tex), ImVec2(px(72), px(72)));
           ImGui::SameLine();
         }
         ImGui::BeginGroup();

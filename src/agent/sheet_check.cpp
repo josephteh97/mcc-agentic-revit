@@ -142,6 +142,17 @@ json columns_to_place(const SheetCheck& check, const json& types, const std::str
   return out;
 }
 
+bool same_drawn(const json& a, const json& b) {
+  auto same_spot = [](const json& x, const json& y, const char* labels) {
+    if (x.at(labels) != y.at(labels)) return false;
+    auto offset = [](const json& j, std::size_t i) { return j.contains("offset_mm") ? j["offset_mm"][i].get<double>() : 0.0; };
+    return std::abs(offset(x, 0) - offset(y, 0)) <= 100 && std::abs(offset(x, 1) - offset(y, 1)) <= 100;
+  };
+  if (mark_of(a) != mark_of(b) || a.contains("at_grid") != b.contains("at_grid")) return false;
+  if (a.contains("at_grid")) return same_spot(a, b, "at_grid");
+  return same_spot(a.at("start"), b.at("start"), "grid") && same_spot(a.at("end"), b.at("end"), "grid");
+}
+
 std::string missing_text(const std::vector<json>& missing, std::size_t limit) {
   std::vector<std::string> order;
   std::map<std::string, std::string> places;

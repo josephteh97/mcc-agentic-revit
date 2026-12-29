@@ -26,9 +26,12 @@ std::pair<int, int> storey_rank(const std::string& s) {
   return {3, 0};
 }
 
-std::string plural(const std::string& category) { return category == "Beam" ? "beams" : category == "Slab" ? "slabs" : category == "Wall" ? "walls" : "columns"; }
 
 }  // namespace
+
+std::string plural(const std::string& c) {
+  return c == "Beam" ? "beams" : c == "Slab" ? "slabs" : c == "Wall" ? "walls" : c == "Grid" ? "grid lines" : c == "Level" ? "levels" : "columns";
+}
 
 bool storey_less(const std::string& a, const std::string& b) {
   auto ra = storey_rank(a), rb = storey_rank(b);

@@ -1,6 +1,5 @@
 #include "ui/training_panel.hpp"
 
-#include <glad/glad.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -8,6 +7,7 @@
 #include <format>
 
 #include "ui/theme.hpp"
+#include "ui/texture.hpp"
 
 namespace mcc::ui {
 
@@ -31,15 +31,8 @@ ImU32 colour_of(const TrainingState& st, const std::string& label) {
 
 void heading(const char* text) {
   ImGui::Spacing();
-  if (theme().bold) {
-#if IMGUI_VERSION_NUM >= 19200
-    ImGui::PushFont(theme().bold, 0.0f);
-#else
-    ImGui::PushFont(theme().bold);
-#endif
-  }
+  const BoldText bold;
   ImGui::SeparatorText(text);
-  if (theme().bold) ImGui::PopFont();
 }
 
 void dim_text(const std::string& s) {
@@ -48,24 +41,10 @@ void dim_text(const std::string& s) {
   ImGui::PopStyleColor();
 }
 
-// Starts a new line when the next button would not fit.
-void flow(const char* label) {
-  const float w = ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
-  if (ImGui::GetItemRectMax().x + w < ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
-}
-
 unsigned thumb(TrainingState& st, const agent::VisualStore& store, const VisualExample& e) {
-  if (auto it = st.thumbs.find(e.id); it != st.thumbs.end()) return it->second;
-  unsigned tex = 0;
-  if (const auto img = drawing::decode_png(store.image_png(e))) {
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, img->width, img->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img->rgba.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  }
-  return st.thumbs[e.id] = tex;
+  auto [it, is_new] = st.thumbs.try_emplace(e.id, 0u);
+  if (is_new) it->second = texture_from_png(store.image_png(e));
+  return it->second;
 }
 
 void say(TrainingState& st, std::string text, bool error = false) {
@@ -133,7 +112,7 @@ void draw_teach(mcp::DrawingContext& drawings, agent::VisualStore& store, Traini
   }
   for (std::size_t i = 0; i < st.classes.size(); ++i) {
     const std::string& name = st.classes[i].name;
-    if (i) flow(name.c_str());
+    if (i) flow_line(name.c_str());
     const bool on = st.label == name;
     const ImVec4 c = ImGui::ColorConvertU32ToFloat4(class_colour(i));
     ImGui::PushStyleColor(ImGuiCol_Button, on ? c : ImVec4(c.x * 0.35f, c.y * 0.35f, c.z * 0.35f, 1));
@@ -247,7 +226,7 @@ void draw_learned(agent::VisualStore& store, TrainingState& st, const TrainingAc
     for (const auto& e : st.examples) {
       if (e.label != st.browse) continue;
       ImGui::PushID(int(e.id));
-      if (const unsigned tex = thumb(st, store, e)) ImGui::Image(ImTextureRef(ImTextureID(std::uintptr_t(tex))), {px(64), px(64)});
+      if (const unsigned tex = thumb(st, store, e)) ImGui::Image(tex_ref(tex), {px(64), px(64)});
       else ImGui::Dummy({px(64), px(64)});
       ImGui::SameLine();
       ImGui::BeginGroup();
@@ -293,8 +272,7 @@ void draw_learned(agent::VisualStore& store, TrainingState& st, const TrainingAc
 
 void TrainingState::release() {
   viewer.release();
-  for (auto& [_, tex] : thumbs)
-    if (tex) glDeleteTextures(1, &tex);
+  for (auto& [_, tex] : thumbs) free_texture(tex);
   thumbs.clear();
 }
 

@@ -6,6 +6,7 @@
 #include "mcp/model_tools.hpp"
 #include "mcp/server.hpp"
 #include "model/demo.hpp"
+#include "model/properties.hpp"
 
 using namespace mcc;
 using nlohmann::json;
@@ -274,4 +275,23 @@ TEST(SamePlace, AnotherSheetOrTheUserEditsInsteadOfDoubling) {
   EXPECT_EQ(type(), "C 1000");
   EXPECT_EQ(doc.elements(model::Category::Column).size(), 1u);
   EXPECT_EQ(place("sheet-04", "C 800", 8400, 0.8, "S4"), "created");  // the next bay
+}
+
+TEST(UserType, ABuildDoesNotUndoTheSizeTheUserGave) {
+  model::Document doc;
+  mcp::McpServer server{"t", "1"};
+  std::string scope = "L1:Column:S1";
+  mcp::ModelToolHooks hooks;
+  hooks.edit_scope = [&] { return scope; };
+  mcp::register_model_tools(server, doc, hooks);
+  auto define = [&](double width) {
+    return server.call_tool("define_type", {{"types", {{{"name", "C1"}, {"category", "Column"}, {"profile", {{"kind", "rectangle"}, {"width", width}, {"depth", 800}}}}}}});
+  };
+  define(800);
+  model::set_type_property(doc, "C1", "width", "900");
+  EXPECT_FALSE(define(800)["isError"]);
+  EXPECT_DOUBLE_EQ(doc.find_type("C1")->profile.width, 900);
+  scope.clear();  // not a build: the user asked for it in chat
+  define(1000);
+  EXPECT_DOUBLE_EQ(doc.find_type("C1")->profile.width, 1000);
 }

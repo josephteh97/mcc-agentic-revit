@@ -5,6 +5,7 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <map>
 #include <numbers>
 #include <utility>
 
@@ -52,10 +53,27 @@ double perimeter(const std::vector<Vec2>& p) {
   return l;
 }
 
-double elevation(const Document& doc, const std::string& level) {
-  const Level* l = doc.find_level(level);
-  return l ? l->elevation : 0;
-}
+// The grid lines and levels, gathered once: a selection can hold hundreds of elements and is drawn every frame.
+struct Datums {
+  std::vector<const Grid*> grids;
+  std::map<std::string, double> elevations;
+  std::vector<std::string> level_names;  // bottom to top
+  explicit Datums(const Document& doc) {
+    for (const Element* e : doc.elements(Category::Grid)) grids.push_back(&std::get<Grid>(e->data));
+    std::vector<std::pair<double, std::string>> levels;
+    for (const Element* e : doc.elements(Category::Level)) {
+      const auto& l = std::get<Level>(e->data);
+      elevations[l.name] = l.elevation;
+      levels.push_back({l.elevation, l.name});
+    }
+    std::sort(levels.begin(), levels.end());
+    for (auto& [_, name] : levels) level_names.push_back(name);
+  }
+  double elevation(const std::string& level) const {
+    const auto it = elevations.find(level);
+    return it == elevations.end() ? 0 : it->second;
+  }
+};
 
 double section(const Profile& p) {
   return p.kind == ProfileKind::Circle ? std::numbers::pi * p.diameter * p.diameter / 4 : p.width * p.depth;
@@ -67,10 +85,10 @@ struct NearGrid {
   double dx = 0, dy = 0;
   bool ok() const { return v && h; }
 };
-NearGrid near_grid(const Document& doc, Vec2 p) {
+NearGrid near_grid(const Datums& datums, Vec2 p) {
   NearGrid n;
-  for (const Element* e : doc.elements(Category::Grid)) {
-    const auto& g = std::get<Grid>(e->data);
+  for (const Grid* line : datums.grids) {
+    const Grid& g = *line;
     if (std::abs(g.start.x - g.end.x) < 1) {
       if (!n.v || std::abs(p.x - g.start.x) < std::abs(n.dx)) n.v = &g, n.dx = p.x - g.start.x;
     } else if (std::abs(g.start.y - g.end.y) < 1) {
@@ -80,24 +98,15 @@ NearGrid near_grid(const Document& doc, Vec2 p) {
   return n;
 }
 
-std::string place(const Document& doc, Vec2 p) {
-  const NearGrid n = near_grid(doc, p);
+std::string place(const Datums& datums, Vec2 p) {
+  const NearGrid n = near_grid(datums, p);
   if (!n.ok()) return "-";
   std::string s = n.v->label + " / " + n.h->label;
   if (std::abs(n.dx) >= 0.5 || std::abs(n.dy) >= 0.5) s += std::format("  ({:+.0f}, {:+.0f})", n.dx, n.dy);
   return s;
 }
 
-std::vector<std::string> level_names(const Document& doc) {
-  std::vector<std::pair<double, std::string>> l;
-  for (const Element* e : doc.elements(Category::Level)) l.push_back({std::get<Level>(e->data).elevation, std::get<Level>(e->data).name});
-  std::sort(l.begin(), l.end());
-  std::vector<std::string> out;
-  for (auto& [z, name] : l) out.push_back(name);
-  return out;
-}
-
-std::vector<PropertyRow> rows_of(const Document& doc, const Element& e) {
+std::vector<PropertyRow> rows_of(const Document& doc, const Datums& datums, const Element& e) {
   std::vector<PropertyRow> r;
   std::string group;
   auto show = [&](std::string label, std::string value, std::string unit = {}) { r.push_back({group, std::move(label), std::move(value), std::move(unit)}); };
@@ -105,7 +114,7 @@ std::vector<PropertyRow> rows_of(const Document& doc, const Element& e) {
     r.push_back({group, std::move(label), number(value, 1), std::move(unit), field, Edit::Number});
   };
   auto level = [&](std::string label, const std::string& value, const char* field) {
-    r.push_back({group, std::move(label), value, "", field, Edit::Choice, level_names(doc)});
+    r.push_back({group, std::move(label), value, "", field, Edit::Choice, datums.level_names});
   };
   auto profile = [&](const std::string& type) {
     const ElementType* t = doc.find_type(type);
@@ -120,11 +129,11 @@ std::vector<PropertyRow> rows_of(const Document& doc, const Element& e) {
 
   if (const auto* c = std::get_if<Column>(&e.data)) {
     const Profile p = profile(c->type);
-    const double height = elevation(doc, c->top_level) - elevation(doc, c->base_level);
+    const double height = datums.elevation(c->top_level) - datums.elevation(c->base_level);
     group = "Constraints";
     level("Base Level", c->base_level, "base_level");
     level("Top Level", c->top_level, "top_level");
-    if (const NearGrid n = near_grid(doc, c->position); n.ok()) {
+    if (const NearGrid n = near_grid(datums, c->position); n.ok()) {
       show("Location Mark", n.v->label + " / " + n.h->label);
       edit("Offset from Grid " + n.v->label, n.dx, "grid_dx");
       edit("Offset from Grid " + n.h->label, n.dy, "grid_dy");
@@ -148,8 +157,8 @@ std::vector<PropertyRow> rows_of(const Document& doc, const Element& e) {
     group = "Constraints";
     level("Reference Level", b->level, "level");
     edit("Top Offset", b->top_offset, "top_offset");
-    show("Start", place(doc, b->start));
-    show("End", place(doc, b->end));
+    show("Start", place(datums, b->start));
+    show("End", place(datums, b->end));
     group = "Dimensions";
     if (p.kind == ProfileKind::Circle) {
       show("Diameter", number(p.diameter), "mm");
@@ -158,7 +167,7 @@ std::vector<PropertyRow> rows_of(const Document& doc, const Element& e) {
       show("Depth", number(p.depth), "mm");
     }
     show("Length", number(length(b->start, b->end)), "mm");
-    show("Elevation at Top", number(elevation(doc, b->level) + b->top_offset), "mm");
+    show("Elevation at Top", number(datums.elevation(b->level) + b->top_offset), "mm");
     volume(section(p) * length(b->start, b->end));
     material(b->type);
   } else if (const auto* s = std::get_if<Slab>(&e.data)) {
@@ -169,17 +178,17 @@ std::vector<PropertyRow> rows_of(const Document& doc, const Element& e) {
     show("Thickness", number(p.thickness), "mm");
     show("Perimeter", number(perimeter(s->boundary)), "mm");
     show("Area", number(area(s->boundary) / 1e6, 2), "m\xC2\xB2");
-    show("Elevation at Top", number(elevation(doc, s->level)), "mm");
+    show("Elevation at Top", number(datums.elevation(s->level)), "mm");
     volume(area(s->boundary) * p.thickness);
     material(s->type);
   } else if (const auto* w = std::get_if<Wall>(&e.data)) {
     const Profile p = profile(w->type);
-    const double height = elevation(doc, w->top_level) - elevation(doc, w->base_level), len = length(w->start, w->end);
+    const double height = datums.elevation(w->top_level) - datums.elevation(w->base_level), len = length(w->start, w->end);
     group = "Constraints";
     level("Base Constraint", w->base_level, "base_level");
     level("Top Constraint", w->top_level, "top_level");
-    show("Start", place(doc, w->start));
-    show("End", place(doc, w->end));
+    show("Start", place(datums, w->start));
+    show("End", place(datums, w->end));
     group = "Dimensions";
     show("Thickness", number(p.thickness), "mm");
     show("Length", number(len), "mm");
@@ -266,12 +275,13 @@ std::size_t count_of_type(const Document& doc, const std::string& type) {
 }
 
 std::vector<PropertyRow> property_rows(const Document& doc, const std::vector<ElementId>& ids) {
+  const Datums datums(doc);
   std::vector<PropertyRow> rows;
   bool first = true;
   for (ElementId id : ids) {
     const Element* e = doc.find(id);
     if (!e) continue;
-    auto other = rows_of(doc, *e);
+    auto other = rows_of(doc, datums, *e);
     if (std::exchange(first, false)) {
       rows = std::move(other);
       continue;
@@ -289,6 +299,7 @@ std::vector<PropertyRow> property_rows(const Document& doc, const std::vector<El
 }
 
 void set_property(Document& doc, const std::vector<ElementId>& ids, const std::string& field, const std::string& value) {
+  const Datums datums(doc);
   in_user_step(doc, [&] {
     for (ElementId id : ids) {
       const Element* e = doc.find(id);
@@ -318,7 +329,7 @@ void set_property(Document& doc, const std::vector<ElementId>& ids, const std::s
           real("x", d.position.x);
           real("y", d.position.y);
           if (field == "grid_dx" || field == "grid_dy") {
-            const NearGrid n = near_grid(doc, d.position);
+            const NearGrid n = near_grid(datums, d.position);
             if (!n.ok()) throw ModelError("there is no grid here to measure from");
             if (field == "grid_dx") d.position.x += parse(value) - n.dx;
             else d.position.y += parse(value) - n.dy;
@@ -371,6 +382,7 @@ void set_type_property(Document& doc, const std::string& type, const std::string
     if (v <= 0) throw ModelError("a size must be more than 0");
     *target = v;
   }
+  changed.by_user = true;
   in_user_step(doc, [&] { doc.define_type(changed); });
 }
 
