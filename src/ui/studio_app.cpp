@@ -43,6 +43,7 @@ using model::Category;
 namespace {
 
 constexpr const char* kViewport = "3D View";
+constexpr const char* kTraining = "Visual training";
 constexpr const char* kProperties = "Properties";
 constexpr const char* kDrawings = "Drawings";
 constexpr const char* kChat = "Chat";
@@ -153,6 +154,7 @@ void StudioApp::shutdown() {
   if (probe_thread_.joinable()) probe_thread_.join();  // bounded by the VLM timeout
   viewer_.release();
   release_memory_thumbs();
+  training_.release();
   release_attachment_textures();
   if (ImGui::GetCurrentContext()) {
     ImGui_ImplOpenGL3_Shutdown();
@@ -180,6 +182,7 @@ int StudioApp::run(const Options& opts) {
   try {
     memory_ = std::make_unique<agent::MemoryStore>(opts.memory_dir ? *opts.memory_dir
                                                                    : config_.path("/paths/memory_dir"_json_pointer, "data/memory"));
+    visual_ = std::make_unique<agent::VisualStore>(memory_->dir());
   } catch (const std::exception& ex) {
     log(std::string("memory store unavailable: ") + ex.what());
   }
@@ -707,6 +710,7 @@ void StudioApp::frame() {
       ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.45f, &right_bottom, &right);
       ImGui::DockBuilderDockWindow(kDrawings, left);
       ImGui::DockBuilderDockWindow(kViewport, center);
+      ImGui::DockBuilderDockWindow(kTraining, center);
       ImGui::DockBuilderDockWindow(kChat, right);
       ImGui::DockBuilderDockWindow(kMemory, right);
       ImGui::DockBuilderDockWindow(kProperties, right_bottom);
@@ -719,6 +723,10 @@ void StudioApp::frame() {
 
   draw_menu();
   draw_viewport();
+  // Layouts saved before this tab existed: put it beside the 3D view the first time.
+  if (const ImGuiWindow* view = ImGui::FindWindowByName(kViewport); view && view->DockId) ImGui::SetNextWindowDockID(view->DockId, ImGuiCond_FirstUseEver);
+  if (ImGui::Begin(kTraining)) draw_training();
+  ImGui::End();
   draw_properties();
   viewer_.draw(
       kDrawings, drawings_, [this](const std::string& id) { detect_grids_async(id); }, detecting_.load(),

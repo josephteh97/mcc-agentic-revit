@@ -301,6 +301,10 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
   asked or dismissed is not asked again. After 4 rounds without anything new the agent is told to finish.
 - Missing drawings (2026-12-29): numbers in the notes that are not loaded (`agent/missing_drawings`) give one question each, with "Add
   drawing...". The agent leaves out what only they define; when the drawing arrives the question closes and that work is queued again.
+- Visual training tab (2026-12-29, `ui/training_panel`, `agent/visual_training`): box something on a plan and name it, ask the agent what it
+  is, or let it find elements in the view and mark each right or wrong. Own element types can be added. The weights do not change: the
+  named pictures go to the model as one contact sheet when it builds that category and when it is asked. "Test the agent" counts what it
+  names rightly with the tested example left out. Stored in data/memory (visual.sqlite, visual/), shared by all projects.
 
 ### Memory retrieval (light RAG, 2026-12-09)
 

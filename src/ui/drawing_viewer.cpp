@@ -102,12 +102,17 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
                                                  : "");
   if (!error_.empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "%s", error_.c_str());
 
-  // ---- canvas ----
+  canvas(ctx, on_region, {});
+  ImGui::End();
+}
+
+void DrawingViewer::canvas(mcp::DrawingContext& ctx, const std::function<void(const std::string&, const drawing::Rect&)>& on_region, const CanvasOptions& options) {
+  const drawing::Sheet& s = ctx.sheets.at(sheet_);
   ImVec2 origin = ImGui::GetCursorScreenPos();
   ImVec2 size = ImGui::GetContentRegionAvail();
   size.x = std::max(size.x, 50.0f);
   size.y = std::max(size.y, 50.0f);
-  ImGui::InvisibleButton("##canvas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+  ImGui::InvisibleButton("##canvas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_MouseButtonRight);
   const bool hovered = ImGui::IsItemHovered();
   ImGuiIO& io = ImGui::GetIO();
 
@@ -138,7 +143,7 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
   const auto now = std::chrono::steady_clock::now();
   const double mouse_x = pan_x_ + (io.MousePos.x - origin.x) / zoom_, mouse_y = pan_y_ + (io.MousePos.y - origin.y) / zoom_;
   // Shift + drag: select a region (to teach a symbol); plain drag pans.
-  if (on_region && hovered && io.KeyShift && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+  if (on_region && hovered && (io.KeyShift || options.drag_selects) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
     selecting_ = true;
     sel_x0_ = mouse_x;
     sel_y0_ = mouse_y;
@@ -146,7 +151,7 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
   if (selecting_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
     selecting_ = false;
     drawing::Rect r{std::min(sel_x0_, mouse_x), std::min(sel_y0_, mouse_y), std::max(sel_x0_, mouse_x), std::max(sel_y0_, mouse_y)};
-    if (r[2] - r[0] > 2 && r[3] - r[1] > 2) {
+    if ((r[2] - r[0]) * zoom_ > 4 && (r[3] - r[1]) * zoom_ > 4) {  // on screen: a wall at 1:400 is under 2 pt thick
       highlight_ = r;
       on_region(sheet_, r);
     }
@@ -160,13 +165,16 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
       last_motion_ = now;
       auto_fit_ = false;
     }
-    if (ImGui::IsMouseDragging(ImGuiMouseButton_Left) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+    if ((!options.drag_selects && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle) ||
+        ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
       pan_x_ -= io.MouseDelta.x / zoom_;
       pan_y_ -= io.MouseDelta.y / zoom_;
       last_motion_ = now;
       auto_fit_ = false;
     }
   }
+
+  visible_ = {std::max(0.0, pan_x_), std::max(0.0, pan_y_), std::min(s.width_pt, pan_x_ + size.x / zoom_), std::min(s.height_pt, pan_y_ + size.y / zoom_)};
 
   try {
     // overview texture
@@ -225,6 +233,15 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
     dl->AddRect(to_screen(h.span.bbox[0] - 2, h.span.bbox[1] - 2), to_screen(h.span.bbox[2] + 2, h.span.bbox[3] + 2),
                 IM_COL32(255, 140, 0, 255), 0, 0, 2.0f);
   }
+  for (const auto& o : options.overlays) {
+    const ImVec2 a = to_screen(o.box[0], o.box[1]), b = to_screen(o.box[2], o.box[3]);
+    dl->AddRectFilled(a, b, (o.colour & 0x00FFFFFF) | (o.strong ? 0x50000000 : 0x28000000));
+    dl->AddRect(a, b, o.colour, 0, 0, o.strong ? 3.0f : 1.8f);
+    if (o.text.empty()) continue;
+    const ImVec2 ts = ImGui::CalcTextSize(o.text.c_str());
+    dl->AddRectFilled(ImVec2(a.x, a.y - ts.y - 3), ImVec2(a.x + ts.x + 8, a.y), o.colour, 2);
+    dl->AddText(ImVec2(a.x + 4, a.y - ts.y - 2), IM_COL32(20, 22, 26, 255), o.text.c_str());
+  }
   if (selecting_) {
     ImVec2 a = to_screen(sel_x0_, sel_y0_), b = to_screen(mouse_x, mouse_y);
     dl->AddRectFilled(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), IM_COL32(0, 200, 255, 50));
@@ -241,7 +258,6 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
     dl->AddText(ImVec2(origin.x + 6, origin.y + size.y - 20), IM_COL32(255, 255, 255, 200), pos.c_str());
   }
   dl->PopClipRect();
-  ImGui::End();
 }
 
 }  // namespace mcc::ui

@@ -18,6 +18,7 @@
 #include "agent/questions.hpp"
 #include "agent/sheet_digest.hpp"
 #include "agent/teaching.hpp"
+#include "agent/visual_training.hpp"
 #include "core/config.hpp"
 #include "core/utf8.hpp"
 #include "model/properties.hpp"
@@ -1105,4 +1106,32 @@ TEST(Questions, TheSameThingIsAskedOnce) {
   rig.store->resolve_uncertainty(a["structuredContent"]["uncertainty_id"], "dismissed");
   rig.server.call_tool("record_uncertainty", {{"question", "What is the thickness of RS1 slab?"}});
   EXPECT_EQ(rig.store->uncertainties(job).size(), 1u);
+}
+
+TEST(VisualTraining, TheBuildSeesWhatTheUserBoxed) {
+  Rig rig("mcc_job_visual.mccbim");
+  const fs::path dir = fs::temp_directory_path() / "mcc_visual_build";
+  fs::remove_all(dir);
+  VisualStore visual(dir);
+  VisualExample e;
+  e.label = "Column", e.note = "solid black square";
+  drawing::Image i;
+  i.width = i.height = 8;
+  i.rgba.assign(8 * 8 * 4, 255);
+  visual.add_example(e, drawing::encode_png(i));
+  std::string seen;
+  MockServer srv([&](const json& req) {
+    if (seen.empty()) seen = req["messages"].dump();
+    return scripted(req);
+  });
+  VlmClient client(srv.config());
+  for (const bool vision : {true, false}) {
+    seen.clear();
+    auto job = rig.job_with({"Column"});
+    JobRunner runner(rig.server, rig.jobs_ctx, *rig.store, &client, online_caps(vision), RunnerConfig{.max_steps_per_item = 6, .visual = &visual}, {});
+    std::atomic<bool> pause{false};
+    runner.run(job, pause);
+    EXPECT_EQ(seen.find("solid black square") != std::string::npos, vision);
+    EXPECT_EQ(seen.find("image_url") != std::string::npos, vision);
+  }
 }

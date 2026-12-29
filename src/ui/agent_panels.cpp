@@ -368,6 +368,7 @@ void StudioApp::start_build(bool resume) {
   cfg.confidence_threshold = config_.get<double>("/agent/confidence_threshold"_json_pointer, 0.7);
   cfg.project_name = project_name();
   cfg.memory = memory_.get();
+  cfg.visual = visual_.get();
   cfg.embed = [this](const std::string& t) { return embed_text(t); };
   const std::int64_t job = resume ? current_job_ : 0;
   post_chat("system", resume ? std::format("Resuming build job {}...", job) : "Starting a build job: reading the sheets and planning the work...");

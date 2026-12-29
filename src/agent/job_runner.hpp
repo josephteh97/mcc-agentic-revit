@@ -24,6 +24,8 @@
 
 namespace mcc::agent {
 
+class VisualStore;
+
 struct RunnerConfig {
   int max_steps_per_item = 14;
   int compact_at = 0;  // summarise an item's conversation from this many context tokens on (0 = never)
@@ -32,6 +34,7 @@ struct RunnerConfig {
   std::string project_name;
   std::vector<std::string> lessons;  // injected into every system prompt (learn-and-do)
   MemoryStore* memory = nullptr;     // lessons + dictionary entries relevant to each item are added too
+  const VisualStore* visual = nullptr;  // pictures the user boxed and named (visual training)
   EmbedFn embed;                     // text -> vector for memory retrieval (empty: keywords only)
   // Incomplete drawings (design D14): a level the drawings do not give is built at this storey height
   // (Unverified, with a question) so the rest of the storey can still be built.

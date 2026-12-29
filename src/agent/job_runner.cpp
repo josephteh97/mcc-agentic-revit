@@ -13,6 +13,7 @@
 #include "agent/questions.hpp"
 #include "agent/sheet_digest.hpp"
 #include "agent/teaching.hpp"
+#include "agent/visual_training.hpp"
 
 namespace mcc::agent {
 
@@ -611,6 +612,13 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
   json tools = loop.tools_for(Purpose::Build);
   pc.mcp_tools = tools;
   std::vector<ChatMessage> history{ChatMessage::system(system_prompt(pc)), ChatMessage::user(instructions)};
+  if (cfg_.visual && caps_.vision_ok && item.kind == "elements") {
+    if (const ExampleSheet s = examples_for_building(*cfg_.visual, item.category); !s.png.empty()) {
+      history[1].content += "\n\n" + s.text;
+      history[1].images_png.push_back(s.png);
+      log(std::format("    showing {} example(s) from visual training", s.count));
+    }
+  }
   LoopEvents ev;
   const std::string build_tool = item.category == "Column" ? "place_columns"
                                  : item.category == "Beam" ? "create_beams"

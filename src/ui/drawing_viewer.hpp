@@ -23,6 +23,24 @@ class DrawingViewer {
   void draw(const char* title, mcp::DrawingContext& ctx, const std::function<void(const std::string&)>& detect_grids,
             bool detecting, const std::function<void(const std::string&, const drawing::Rect&)>& on_region = {});
 
+  // The view alone, for another window: pan, zoom, boxes on top.
+  struct Overlay {
+    drawing::Rect box{};
+    unsigned colour = 0;  // ImU32
+    std::string text;
+    bool strong = false;
+  };
+  struct CanvasOptions {
+    bool drag_selects = false;  // plain left drag draws a box; the right or middle button moves the sheet
+    std::vector<Overlay> overlays;
+  };
+  void canvas(mcp::DrawingContext& ctx, const std::function<void(const std::string&, const drawing::Rect&)>& on_region, const CanvasOptions& options);
+  void fit_sheet() { fit_pending_ = auto_fit_ = true; }
+  void clear_highlight() {  // once it has been framed
+    if (!frame_highlight_) highlight_.reset();
+  }
+  const drawing::Rect& visible() const { return visible_; }  // sheet points
+
   // Shows a sheet, optionally framing and highlighting a region (evidence).
   void show(const std::string& sheet_id, std::optional<drawing::Rect> highlight = std::nullopt);
   const std::string& current() const { return sheet_; }
@@ -44,6 +62,7 @@ class DrawingViewer {
   Tex base_, detail_;
   double zoom_ = 0.2;      // screen px per sheet pt
   double pan_x_ = 0, pan_y_ = 0;  // sheet pt shown at the panel's top-left
+  drawing::Rect visible_{};
   bool fit_pending_ = true;
   bool auto_fit_ = true;  // keep refitting to the panel until the user pans/zooms
   float fitted_w_ = 0, fitted_h_ = 0;

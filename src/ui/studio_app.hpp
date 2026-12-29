@@ -31,6 +31,7 @@
 #include "ui/camera.hpp"
 #include "ui/properties_panel.hpp"
 #include "ui/renderer.hpp"
+#include "ui/training_panel.hpp"
 #include "ui/view_cube.hpp"
 
 struct GLFWwindow;
@@ -120,6 +121,12 @@ class StudioApp {
   void confirm_proposal();
   void cannot_answer(const agent::Uncertainty& u);  // keep the best guess as Assumed
   void draw_memory();
+  // visual training (training_app.cpp)
+  std::unique_ptr<agent::VisualStore> visual_;
+  TrainingState training_;
+  void draw_training();
+  // Runs on the agent thread; `work` returns what to do on the UI thread afterwards.
+  void train_async(const std::string& doing, std::function<std::function<void()>(const agent::VlmClient&)> work);
   void release_memory_thumbs();
   std::string project_name() const;
 
