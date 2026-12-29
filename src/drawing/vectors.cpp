@@ -373,11 +373,11 @@ SheetFrame sheet_frame(const GridResult& grid, const SheetVectors& vectors) {
     for (std::size_t i = 0; i < lines.size(); ++i)
       if (auto at = longest(*lines[i], lines[i]->pos_pt, std::min(4.0, bay / 6))) shift[i] = *at - lines[i]->pos_pt;
     for (std::size_t i = 0; i < lines.size(); ++i) {
-      std::vector<double> near;
+      std::vector<double> shifts;
       for (std::size_t k = i < 3 ? 0 : i - 3; k < std::min(lines.size(), i + 4); ++k)
-        if (!std::isnan(shift[k])) near.push_back(shift[k]);
-      std::sort(near.begin(), near.end());
-      const double expected = lines[i]->pos_pt + (near.empty() ? 0 : near[near.size() / 2]);
+        if (!std::isnan(shift[k])) shifts.push_back(shift[k]);
+      std::sort(shifts.begin(), shifts.end());
+      const double expected = lines[i]->pos_pt + (shifts.empty() ? 0 : shifts[shifts.size() / 2]);
       // Nothing drawn there: the line found first, unless it is so far off that it is something else.
       const double own = std::isnan(shift[i]) ? expected : lines[i]->pos_pt + shift[i];
       const double fallback = std::abs(own - expected) <= 1.5 ? own : expected;
@@ -445,8 +445,8 @@ std::vector<VectorShape> column_shapes(const SheetVectors& vectors, const SheetF
     return a.width * a.height < b.width * b.height;
   };
   for (const auto& s : vectors.shapes) {
-    const double small = std::min(s.width, s.height) * f.mm_per_pt, large = std::max(s.width, s.height) * f.mm_per_pt;
-    if (small < 180 || large > 3000 || large > 4 * small || !on_plan(f, s.centre)) continue;
+    const double short_side = std::min(s.width, s.height) * f.mm_per_pt, long_side = std::max(s.width, s.height) * f.mm_per_pt;
+    if (short_side < 180 || long_side > 3000 || long_side > 4 * short_side || !on_plan(f, s.centre)) continue;
     if (region && !inside(*region, s.centre)) continue;
     auto same = std::find_if(shapes.begin(), shapes.end(), [&](const VectorShape& o) { return dist(o.centre, s.centre) < 0.6; });
     if (same == shapes.end()) shapes.push_back(s);
