@@ -10,6 +10,7 @@
 
 #include "agent/ingest.hpp"
 #include "agent/missing_drawings.hpp"
+#include "agent/questions.hpp"
 #include "agent/sheet_digest.hpp"
 #include "agent/teaching.hpp"
 
@@ -28,8 +29,6 @@ std::string list_names(const json& arr, const char* field) {
   for (const auto& x : arr) s += (s.empty() ? "" : ", ") + x.value(field, std::string{});
   return s.empty() ? "(none)" : s;
 }
-
-constexpr const char* kMissingKind = "missing";  // an uncertainty the measured check can close again
 
 struct StoreyName {
   std::string prefix;
@@ -104,8 +103,8 @@ void JobRunner::clear_step(const std::string& step_id) {
 
 void JobRunner::ask(const WorkItem& item, const std::string& question, const json& element_ids, const std::string& best_guess,
                     const std::string& kind) {
-  for (const auto& open : store_.uncertainties(item.job_id, "open"))
-    if (open.question == question) return;  // one root cause, one question
+  for (const auto& old : store_.uncertainties(item.job_id))
+    if (old.status != "resolved" && old.question == question) return;  // one root cause, one question; dismissed stays dismissed
   Uncertainty u;
   u.job_id = item.job_id;
   u.item_id = item.id;
@@ -118,8 +117,9 @@ void JobRunner::ask(const WorkItem& item, const std::string& question, const jso
   log("  question for you: " + question);
 }
 
-void JobRunner::close_questions(const std::function<bool(const WorkItem&)>& redone, const std::string& note) {
+void JobRunner::close_questions(const std::function<bool(const WorkItem&)>& redone, const std::string& note, bool reviews) {
   for (const auto& u : store_.uncertainties(std::nullopt, "open")) {
+    if (!reviews && u.kind == kReviewKind) continue;  // shared by several items; review_elements replaces this one's part
     const auto w = u.item_id ? store_.item(u.item_id) : std::nullopt;
     if (w && redone(*w)) store_.resolve_uncertainty(u.id, "resolved", note);
   }
@@ -265,7 +265,13 @@ JobRunner::ItemOutcome JobRunner::execute(const WorkItem& item, const std::atomi
       }
     }
   } closer{this};
-  if (item.kind != "levels") close_questions([&](const WorkItem& w) { return w.id == item.id; }, "the item was done again");
+  if (item.kind != "levels") close_questions([&](const WorkItem& w) { return w.id == item.id; }, "the item was done again", /*reviews=*/false);
+  if (item.kind == "elements") {
+    // What changes here has to be counted again afterwards.
+    for (const auto& w : store_.items(item.job_id))
+      if (w.kind == "check" && w.storey == item.storey && w.category == item.category && w.status != item_status::kPending)
+        store_.set_item_status(w.id, item_status::kPending, w.result);
+  }
   if (item.kind == "grids") return run_grids(item);
   if (item.kind == "check") return run_check(item);
   if (!client_ || !caps_.online()) {
@@ -613,8 +619,9 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
                                                            : "";
   bool tried_build = false;
   std::set<std::int64_t> placed;  // built by this item, or found already built at the same place
-  std::size_t placed_before = 0, checked_at = 0;
-  bool told_complete = false;
+  std::size_t placed_before = 0, checked_at = 0, placed_at_progress = 0;
+  int idle_at_progress = 0;
+  bool told_complete = false, told_idle = false;
   ev.max_total_rounds = 3 * cfg_.max_steps_per_item;
   ev.on_context = hooks_.on_context;
   ev.compact_at = cfg_.compact_at;
@@ -654,6 +661,7 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
           plural(item.category), item.sheet_id, plural(item.category), build_tool, item.key, plural(item.category));
     };
     ev.on_round = [&, build_tool](int step, int max_steps) -> std::string {
+      if (placed.size() > placed_at_progress) placed_at_progress = placed.size(), idle_at_progress = step, told_idle = false;
       if (!told_complete && placed.size() > checked_at) {
         checked_at = placed.size();
         if (const auto c = measured_check(item); c && c->complete()) {
@@ -662,6 +670,13 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
           return std::format("All {} {} measured on sheet {} are now in the model. Do not search further. Reply with a one-line summary.", c->drawn,
                              plural(item.category), item.sheet_id);
         }
+      }
+      // Built something, then several rounds without anything new: it is done or lost. Ask which, instead of letting it
+      // search until the limit and reporting finished work as unfinished.
+      if (!told_idle && !told_complete && !placed.empty() && step - idle_at_progress >= 4) {
+        told_idle = true;
+        return std::format("You have placed {} {} and nothing new in the last rounds. If any on sheet {} are still missing, place them now. "
+                           "If not, stop searching and reply with a one-line summary.", placed.size(), plural(item.category), item.sheet_id);
       }
       if (step != std::max(1, max_steps - 4) || tried_build || !placed.empty()) return {};
       log("    (nudged: rounds running out)");
@@ -693,7 +708,7 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
   for (const auto& e : q.value("elements", json::array())) {
     ++built;
     const std::string st = e["provenance"].value("status", "");
-    if (unfinished && st == "Verified") {
+    if (unfinished && !check && st == "Verified") {  // where the drawing can be measured, the check says exactly what is missing
       // The agent never said it was done: what it built so far is not checked, whatever confidence it claimed.
       demote.push_back({{"element_id", e["id"]}, {"status", "Unverified"}});
       unverified.push_back(e["id"]);
@@ -713,19 +728,27 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
     result["missing"] = check->missing.size();
     if (complete && lr.status != LoopResult::Status::Answered) result["summary"] = std::format("all {} {} on the drawing are built", check->drawn, plural(item.category));
   }
-  // Columns and beams the drawing marks but the model lacks. Walls carry no marks, so only an unfinished item asks.
-  if (check && !complete && (unfinished || item.category != "Wall")) {
-    ask(item, std::format("{} of {} {} drawn on {} are not in the model ({}): {}.", check->missing.size(), check->drawn, plural(item.category), item.sheet_id,
-                          item.storey, missing_text(check->missing)),
-        unfinished ? unverified : json::array(), "", kMissingKind);
-    if (unfinished) return {item_status::kUncertain, result};
-  } else if (unfinished) {
-    ask(item, std::format("The agent could not finish '{}' ({}). {} element(s) were built before it stopped.", item.title, lr.text, built), unverified);
+  if (item.kind != "elements") {
+    if (unfinished) {
+      ask(item, std::format("The agent could not finish '{}' ({}). {} element(s) were built before it stopped.", item.title, lr.text, built), unverified);
+      return {item_status::kUncertain, result};
+    }
+    if (!unverified.empty())
+      ask(item, std::format("{} {} for '{}' are Unverified: please confirm their sizes/positions.", unverified.size(), plural(item.category), item.title),
+          unverified, result.value("summary", "").substr(0, 300));
+    return {built == 0 ? item_status::kSkipped : item_status::kDone, result};
+  }
+  // One question per storey and category, whatever the number of sheets. What is missing is asked by the check item,
+  // after the storey's last sheet: a part plan often brings what the overall plan lacked.
+  review_elements(store_, item, unverified, unfinished);
+  if (unfinished && built == 0) {
+    ask(item, std::format("The agent could not finish '{}' ({}). Nothing was built from this sheet.", item.title, lr.text));
     return {item_status::kUncertain, result};
   }
-  if (!unverified.empty())
-    ask(item, std::format("{} {} for '{}' are Unverified: please confirm their sizes/positions.", unverified.size(), plural(item.category), item.title),
-        unverified, result.value("summary", "").substr(0, 300));
+  if (unfinished) {
+    result["summary"] = std::format("{} built; the agent stopped before it said it was done", built);
+    if (check || !unverified.empty()) return {item_status::kUncertain, result};
+  }
   if (built == 0) return {item_status::kSkipped, result};
   return {item_status::kDone, result};
 }
@@ -733,27 +756,31 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
 JobRunner::ItemOutcome JobRunner::run_check(const WorkItem& item) {
   json q = tool("query_elements", {{"category", item.category}, {"level", item.storey}, {"limit", 1}}).value("structuredContent", json::object());
   const int built = q.value("count", 0);
-  if (built == 0) return {item_status::kSkipped, {{"summary", "nothing built to check"}}};
 
   // Where the plans can be measured, count instead of comparing two pictures: a model looking at a whole plan in one
   // small image reports columns as missing that are there. Every sheet of the storey is looked at again, because a
   // later sheet often builds what an earlier one lacked.
   bool measured = false;
-  int still_missing = 0;
+  std::vector<json> missing;
+  std::set<std::string> places;  // the overall and the part plans show the same element
+  json evidence = json::array();
   for (const auto& w : store_.items(item.job_id)) {
     if (w.kind != "elements" || w.storey != item.storey || w.category != item.category) continue;
     const auto c = measured_check(w);
     if (!c) continue;
     measured = true;
-    still_missing += int(c->missing.size());
-    if (c->complete())
-      for (const auto& u : store_.uncertainties(item.job_id, "open"))
-        if (u.item_id == w.id && u.kind == kMissingKind) store_.resolve_uncertainty(u.id, "resolved", "built since, from another sheet");
+    if (!c->missing.empty()) evidence.push_back({{"sheet_id", w.sheet_id}, {"item_id", w.id}});
+    for (const auto& e : c->missing)
+      if (places.insert(missing_text({e})).second) missing.push_back(e);
   }
-  if (measured)
-    return {item_status::kDone, {{"summary", still_missing ? std::format("{} drawn {} not in the model (see Uncertainties)", still_missing, plural(item.category))
-                                                          : std::format("all measured {} on the drawings are in the model", plural(item.category))},
-                                 {"ok", still_missing == 0}}};
+  if (measured) {
+    if (missing.empty()) return {item_status::kDone, {{"summary", std::format("all measured {} on the drawings are in the model", plural(item.category))}, {"ok", true}}};
+    WorkItem from = item;
+    from.evidence = evidence;
+    ask(from, std::format("{} {}: {} drawn but not in the model: {}.", item.storey, plural(item.category), missing.size(), missing_text(missing)), json::array(), "", kMissingKind);
+    return {item_status::kDone, {{"summary", std::format("{} drawn {} not in the model (see Uncertainties)", missing.size(), plural(item.category))}, {"ok", false}}};
+  }
+  if (built == 0) return {item_status::kSkipped, {{"summary", "nothing built to check"}}};
   if (!client_ || !caps_.online() || !caps_.vision_ok) return {item_status::kSkipped, {{"summary", "the model cannot compare images"}}};
   json snap = tool("snapshot_view", {{"level", item.storey}, {"plan", true}, {"width", 1024}, {"height", 1024}});
   if (snap.value("isError", false)) return {item_status::kSkipped, {{"summary", AgentLoop::result_text(snap)}}};
@@ -781,13 +808,14 @@ JobRunner::ItemOutcome JobRunner::run_check(const WorkItem& item) {
   }
   if (!j.is_object()) return {item_status::kSkipped, {{"summary", "the comparison reply was not JSON (asked twice)"}}};
   int asked = 0;
+  std::string found;
   for (const char* field : {"missing", "extra"})
     for (const auto& d : j.value(field, json::array())) {
       if (asked >= 6 || !d.is_string()) break;
-      ask(item, std::format("Self-check of {} {}: {} — {}", item.storey, plural(item.category), std::string(field) == "missing" ? "possibly missing in the model" : "possibly not on the drawing",
-                            d.get<std::string>()));
+      found += std::format("\n- {}: {}", std::string(field) == "missing" ? "possibly missing in the model" : "possibly not on the drawing", d.get<std::string>());
       ++asked;
     }
+  if (asked) ask(item, std::format("Self-check of {} {} (the model compared two pictures, so it can be wrong):{}", item.storey, plural(item.category), found));
   return {item_status::kDone, {{"summary", asked ? std::format("{} discrepancy(ies) noted", asked) : "model matches the drawing"}, {"ok", j.value("ok", asked == 0)}}};
 }
 

@@ -296,6 +296,9 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
 - Questions (2026-12-29): a live run left 62, most about work that stood. An item is now judged by comparing the measured drawing with
   the model (`agent/sheet_check`), not by whether the model said it was done; columns left out are placed when their type is certain;
   a part plan that shows nothing new costs no model call; a rerun or new build closes its old questions. "Dismiss all..." added.
+- One question per storey and category (`agent/questions`), for every element type: doubtful elements of all sheets together ("They are
+  right" verifies them), and one for what is drawn but missing. It closes once no element in it is Unverified. A question already
+  asked or dismissed is not asked again. After 4 rounds without anything new the agent is told to finish.
 - Missing drawings (2026-12-29): numbers in the notes that are not loaded (`agent/missing_drawings`) give one question each, with "Add
   drawing...". The agent leaves out what only they define; when the drawing arrives the question closes and that work is queued again.
 

@@ -1,5 +1,7 @@
 #include "agent/job_tools.hpp"
 
+#include "agent/questions.hpp"
+
 namespace mcc::agent {
 
 using nlohmann::json;
@@ -33,6 +35,14 @@ void register_job_tools(mcp::McpServer& server, JobToolContext& ctx_ref) {
                      u.best_guess = a.value("best_guess", "");
                      u.element_ids = a.value("element_ids", json::array());
                      u.evidence = a.value("evidence", json::array());
+                     // Asked before, perhaps from another sheet, or put aside by the user: do not ask again.
+                     for (auto old : ctx->store->uncertainties(ctx->job_id)) {
+                       if (old.status == "resolved" || !same_question(old.question, u.question)) continue;
+                       for (const auto& id : u.element_ids) old.element_ids.push_back(id);
+                       ctx->store->update_uncertainty(old);
+                       return ToolOutput{{{"uncertainty_id", old.id}, {"recorded", false}, {"note", "already asked: go on with the same best guess"},
+                                          {"best_guess", old.best_guess}}};
+                     }
                      auto id = ctx->store->add_uncertainty(u);
                      return ToolOutput{{{"uncertainty_id", id}, {"recorded", true}}};
                    },

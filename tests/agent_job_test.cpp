@@ -15,6 +15,7 @@
 #include "agent/job_tools.hpp"
 #include "agent/missing_drawings.hpp"
 #include "agent/planner.hpp"
+#include "agent/questions.hpp"
 #include "agent/sheet_digest.hpp"
 #include "agent/teaching.hpp"
 #include "core/config.hpp"
@@ -912,7 +913,7 @@ TEST(MeasuredCheck, LeftOutColumnsArePlacedAndUnknownOnesAskedForOnce) {
   EXPECT_TRUE(at(8520, 0));
   auto open = rig.store->uncertainties(job, "open");
   ASSERT_EQ(open.size(), 1u);
-  EXPECT_NE(open[0].question.find("1 of 4 columns drawn on"), std::string::npos) << open[0].question;
+  EXPECT_NE(open[0].question.find("L2 columns: 1 drawn but not in the model"), std::string::npos) << open[0].question;
   EXPECT_NE(open[0].question.find("C7 at B/2"), std::string::npos) << open[0].question;
 }
 
@@ -1018,4 +1019,90 @@ TEST(MissingDrawings, OneQuestionPerDrawingThatClosesWhenItArrives) {
   EXPECT_EQ(a.redo.size(), 2u);
   EXPECT_TRUE(rig.store->uncertainties(job, "open").empty());
   for (const auto& w : rig.store->items(job)) EXPECT_EQ(w.status, "pending");
+}
+
+// ---- one question, not one per sheet ----
+
+TEST(Questions, SeveralSlabSheetsGiveOneReviewThatClosesOnceChecked) {
+  Rig rig("mcc_job_review.mccbim");
+  // Each slab sheet gives one uncertain slab, after which the model only searches.
+  MockServer srv([](const json& req) {
+    int tools = 0;
+    for (const auto& m : req["messages"]) tools += m["role"] == "tool";
+    if (tools) return reply_tool("get_model_summary", "{}");
+    const bool second = first_user_text(req).find("slabs from P2") != std::string::npos;
+    const double x = second ? 20000 : 0;
+    return reply_tool("create_slabs", json{{"step_id", second ? "L2:Slab:P2" : "L2:Slab:P1"}, {"confidence", 0.4}, {"slabs", {{{"type", "S1 250"}, {"level", "L2"}, {"boundary", {{x, 0}, {x + 8000, 0}, {x + 8000, 8000}, {x, 8000}}}}}}}.dump());
+  });
+  rig.doc.begin_step("t");
+  rig.doc.define_type({"S1 250", model::Category::Slab, {model::ProfileKind::Thickness, 0, 0, 0, 250}});
+  rig.doc.commit_step();
+  VlmClient client(srv.config());
+  auto job = rig.store->create_job(json::object());
+  std::vector<WorkItem> items;
+  for (const char* sheet : {"P1", "P2"}) {
+    auto w = plan_item(sheet);
+    w.category = "Slab", w.key = std::string("L2:Slab:") + sheet, w.title = std::string("Build L2 slabs from ") + sheet;
+    items.push_back(w);
+  }
+  rig.store->add_items(job, items);
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  ASSERT_EQ(rig.count(model::Category::Slab), 2);
+  auto open = rig.store->uncertainties(job, "open");
+  ASSERT_EQ(open.size(), 1u);
+  EXPECT_EQ(open[0].kind, kReviewKind);
+  EXPECT_EQ(open[0].element_ids.size(), 2u);
+  EXPECT_TRUE(open[0].question.starts_with("L2 slabs: 2 built but not certain")) << open[0].question;
+
+  // done again: its part is replaced, not added
+  rig.store->set_item_status(rig.store->items(job)[0].id, item_status::kPending);
+  runner.run(job, pause);
+  open = rig.store->uncertainties(job, "open");
+  ASSERT_EQ(open.size(), 1u);
+  EXPECT_EQ(open[0].element_ids.size(), 2u);
+
+  auto doubtful = [&](std::int64_t id) {
+    const auto* e = rig.doc.find(model::ElementId(id));
+    return e && e->provenance.status == model::Status::Unverified;
+  };
+  EXPECT_EQ(close_settled(*rig.store, open, doubtful), 0);
+  std::vector<model::ElementId> ids;
+  for (const auto* e : rig.doc.elements(model::Category::Slab)) ids.push_back(e->id);
+  model::set_property(rig.doc, ids, "status", "Verified");
+  EXPECT_EQ(close_settled(*rig.store, open, doubtful), 1);
+  EXPECT_TRUE(rig.store->uncertainties(job, "open").empty());
+}
+
+TEST(Questions, TheAgentIsToldToFinishWhenNothingNewComes) {
+  Rig rig("mcc_job_idle.mccbim");
+  MockServer srv([](const json& req) {
+    if (last_role(req) == "user" && req["messages"].dump().find("nothing new in the last rounds") != std::string::npos) return reply_text("Built 2 columns.");
+    return builds_two_then_wanders(req);
+  });
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Column"});  // sheet S1 has no grid here, so nothing can be measured
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.store->items(job)[0].status, "done");
+  EXPECT_TRUE(rig.store->uncertainties(job, "open").empty());
+}
+
+TEST(Questions, TheSameThingIsAskedOnce) {
+  EXPECT_TRUE(same_question("What is the thickness of RS1 slab? See TGCH-TD-S-200-L1-00.", "What is the thickness of the RS1 slab? See TGCH-TD-S-200-L1-03."));
+  EXPECT_FALSE(same_question("What is the thickness of RS1 slab?", "What is the thickness of NSP2 slab?"));
+  Rig rig("mcc_job_same.mccbim");
+  auto job = rig.job_with({"Slab"});
+  rig.jobs_ctx.job_id = job;
+  json a = rig.server.call_tool("record_uncertainty", {{"question", "What is the thickness of RS1 slab?"}, {"best_guess", "250"}});
+  json b = rig.server.call_tool("record_uncertainty", {{"question", "What is the thickness of the RS1 slab?"}});
+  EXPECT_TRUE(a["structuredContent"]["recorded"]);
+  EXPECT_FALSE(b["structuredContent"]["recorded"]);
+  EXPECT_EQ(rig.store->uncertainties(job).size(), 1u);
+  // put aside by the user: still not asked again
+  rig.store->resolve_uncertainty(a["structuredContent"]["uncertainty_id"], "dismissed");
+  rig.server.call_tool("record_uncertainty", {{"question", "What is the thickness of RS1 slab?"}});
+  EXPECT_EQ(rig.store->uncertainties(job).size(), 1u);
 }

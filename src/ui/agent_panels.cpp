@@ -14,6 +14,8 @@
 #include "agent/context.hpp"
 #include "agent/job_runner.hpp"
 #include "agent/missing_drawings.hpp"
+#include "agent/questions.hpp"
+#include "model/properties.hpp"
 #include "agent/prompts.hpp"
 #include "core/utf8.hpp"
 #include "ui/studio_app.hpp"
@@ -100,6 +102,12 @@ void StudioApp::refresh_agent_cache(bool force) {
   try {
     items_cache_ = current_job_ ? jobs_->items(current_job_) : std::vector<agent::WorkItem>{};
     open_cache_ = jobs_->uncertainties(std::nullopt, "open");
+    // Checked, changed or deleted by the user: the question about it is answered. Not while the agent is still building.
+    if (!agent_busy_ && agent::close_settled(*jobs_, open_cache_, [this](std::int64_t id) {
+          const auto* e = doc_.find(static_cast<model::ElementId>(id));
+          return e && e->provenance.status == model::Status::Unverified;
+        }))
+      open_cache_ = jobs_->uncertainties(std::nullopt, "open");
   } catch (const std::exception& ex) {
     spdlog::warn("job cache refresh: {}", ex.what());
   }
@@ -726,6 +734,24 @@ void StudioApp::draw_uncertainties() {
       for (const auto& id : u.element_ids)
         if (id.is_number_integer()) ids.push_back(id.get<model::ElementId>());
       select(ids);
+    }
+    if (u.kind == agent::kReviewKind) {
+      next_button("They are right");
+      ImGui::BeginDisabled(agent_busy_);
+      if (ImGui::SmallButton("They are right")) {
+        std::vector<model::ElementId> ids;
+        for (const auto& id : u.element_ids)
+          if (const auto* e = id.is_number_integer() ? doc_.find(id.get<model::ElementId>()) : nullptr; e && e->provenance.status == model::Status::Unverified) ids.push_back(e->id);
+        try {
+          model::set_property(doc_, ids, "status", "Verified");
+          dirty_ = true;
+          log(std::format("{} element(s) marked Verified. Ctrl+Z takes it back.", ids.size()));
+        } catch (const std::exception& ex) {
+          post_chat("system", std::string("Could not mark them: ") + ex.what());
+        }
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("You checked them against the drawing: mark all of them Verified");
     }
     const bool wants_drawing = u.kind == agent::kDrawingKind;
     if (wants_drawing) {

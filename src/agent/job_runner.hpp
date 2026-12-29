@@ -97,7 +97,7 @@ class JobRunner {
   void ask_for_missing_drawings();
   std::string level_above(const std::string& storey);
   // Closes the open questions of items that `redone` accepts; they are asked again if they still hold.
-  void close_questions(const std::function<bool(const WorkItem&)>& redone, const std::string& note);
+  void close_questions(const std::function<bool(const WorkItem&)>& redone, const std::string& note, bool reviews = true);
 
   void clear_step(const std::string& step_id);
   void close_open_step();
