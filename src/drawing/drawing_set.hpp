@@ -4,6 +4,7 @@
 // Not thread-safe (PDFium is not); call from the model thread.
 #include <array>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <regex>
@@ -37,6 +38,8 @@ struct RenderResult {
   double px_per_pt = 1;  // pixel = (sheet - region.origin) * px_per_pt
 };
 
+struct SheetVectors;  // drawing/vectors.hpp
+
 struct TextHit {
   std::string sheet_id;
   TextSpan span;
@@ -66,6 +69,9 @@ class DrawingSet {
   std::vector<TextHit> search(const std::string& pattern, bool regex, bool case_sensitive,
                               const std::string& sheet_id = {}, std::size_t limit = 200) const;
 
+  // The sheet's line work, read on first use and kept (a dense plan has tens of thousands of lines).
+  const SheetVectors& vectors(const std::string& sheet_id) const;
+
   // Increments whenever the sheet list changes.
   std::uint64_t revision() const { return revision_; }
 
@@ -73,6 +79,7 @@ class DrawingSet {
   struct Doc;
   std::vector<std::unique_ptr<Doc>> docs_;
   std::vector<Sheet> sheets_;
+  mutable std::map<std::string, std::unique_ptr<SheetVectors>> vectors_;
   std::uint64_t revision_ = 0;
 };
 

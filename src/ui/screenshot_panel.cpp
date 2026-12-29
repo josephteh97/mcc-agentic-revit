@@ -18,6 +18,7 @@
 #include "drawing/image.hpp"
 #include "ui/clipboard.hpp"
 #include "ui/studio_app.hpp"
+#include "ui/theme.hpp"
 
 namespace mcc::ui {
 
@@ -436,7 +437,7 @@ void StudioApp::draw_mark_editor() {
   }
   auto& c = composing_[marking_];
   bool open = true;
-  ImGui::SetNextWindowSize(ImVec2(960, 720), ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize(ImVec2(px(960), px(720)), ImGuiCond_FirstUseEver);
   if (!ImGui::Begin("Mark screenshot", &open)) {
     ImGui::End();
     if (!open) marking_ = -1;
@@ -528,7 +529,7 @@ void StudioApp::draw_attachment_viewer() {
   }
   const auto& a = it->second;
   bool open = true;
-  ImGui::SetNextWindowSize(ImVec2(900, 680), ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize(ImVec2(px(900), px(680)), ImGuiCond_FirstUseEver);
   if (ImGui::Begin(std::format("Screenshot #{}###shotviewer", a.id).c_str(), &open)) {
     ImGui::TextDisabled("%s  |  %s  |  %s", a.created.c_str(), a.source.c_str(), a.sheet_id.c_str());
     ImGui::PushTextWrapPos(0);

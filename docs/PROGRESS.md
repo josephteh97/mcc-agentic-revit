@@ -286,6 +286,13 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
 - Same place (2026-12-28): elements were matched by step + key only, so overlapping sheets (-00 overall, -01.. enlarged) and
   confirmed corrections doubled them. The create tools now update what stands at the same place (user > Verified > higher
   confidence). "Elements..." > "Select duplicates" cleans up older projects.
+- Properties panel (2026-12-29): Revit-style instead of raw JSON: type selector, Edit Type, grouped name / value rows, `<varies>` for
+  several elements, edits in place as one undo. An edit counts as the user's word: a rerun neither clears nor overwrites it. Logic in
+  `model/properties`, drawing in `ui/properties_panel`; `ui/theme` loads Segoe UI and follows the monitor's scale.
+- Off-grid elements (2026-12-29): `drawing/vectors` reads lines, rectangles and circles from the PDF itself. Two MCP tools use it:
+  `locate_elements` (position: grid intersection + offset_mm) and `measure_drawing` (distances and sizes). place_columns and the
+  beam / wall / slab points take `offset_mm`. On TGCH-TD-S-200-L3-00 (1:400): 437 columns, 46 off the grid, about 35 mm precision;
+  2 C9 marks without a shape. Slabs are not located. A figured dimension over several bays is now shared between them (16800 = 2 x 8400).
 
 ### Memory retrieval (light RAG, 2026-12-09)
 

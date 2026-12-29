@@ -96,6 +96,9 @@ DeleteResult delete_elements(Document& doc, const std::vector<ElementId>& ids);
 // same level), or nullptr. Its type may differ: two sheets can show the same column with different detail.
 const Element* find_at_same_place(const Document& doc, const ElementData& data, ElementId ignore = 0);
 
+// The user confirmed or edited it: the agent may not overwrite or clear it.
+bool said_by_user(const Provenance& p);
+
 // Whether a new reading of an element should replace the old one: what the user said stays unless the user says
 // otherwise; then the better status wins, then the higher confidence (the newer one on a tie).
 bool replaces(const Provenance& now, const Provenance& old);

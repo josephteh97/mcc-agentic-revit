@@ -362,11 +362,11 @@ bool same_place(const Document& doc, const ElementData& x, const ElementData& y)
   return false;  // levels and grid lines have their own identity
 }
 
+}  // namespace
+
 bool said_by_user(const Provenance& p) {
   return std::any_of(p.evidence.begin(), p.evidence.end(), [](const Evidence& e) { return e.sheet_id == "user"; });
 }
-
-}  // namespace
 
 const Element* find_at_same_place(const Document& doc, const ElementData& data, ElementId ignore) {
   for (const Element* e : doc.elements())

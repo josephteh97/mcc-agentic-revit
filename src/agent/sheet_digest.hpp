@@ -36,6 +36,10 @@ GridFrame grid_frame(const nlohmann::json& detect_grids_output);
 std::string category_text_pattern(const std::string& category);
 
 // search_text hits -> a plain-text digest for the prompt (empty if there are no hits).
-std::string sheet_digest(const nlohmann::json& hits, const GridFrame& frame, std::size_t max_lines = 40);
+// max_places: how many positions to list per text.
+std::string sheet_digest(const nlohmann::json& hits, const GridFrame& frame, std::size_t max_lines = 40, std::size_t max_places = 400);
+
+// locate_elements output -> the measured position of every element, for the prompt (empty if none were found).
+std::string measured_digest(const nlohmann::json& located);
 
 }  // namespace mcc::agent

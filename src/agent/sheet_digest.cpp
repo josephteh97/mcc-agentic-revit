@@ -82,16 +82,49 @@ GridFrame grid_frame(const json& out) {
 
 std::string category_text_pattern(const std::string& category) {
   // Sizes such as 400x400 / 300(w)x900(h), type marks (C1, 2VB1, SB1, W1), and the category's words.
-  if (category == "Column") return R"(\b\d{3,4}\s*[xX]\s*\d{3,4}\b|^[A-Z]{0,2}C\d+[A-Z]?\b|COLUMN)";
-  if (category == "Beam") return R"(\d{2,4}\s*\(w\)\s*x\s*\d{2,4}\s*\(h\)|^\d*[A-Z]{0,2}B\d+[A-Z]?\b|BEAM)";
-  if (category == "Slab") return R"(SLAB|THK|THICKNESS|^\d*[A-Z]{0,2}S\d+[A-Z]?\b)";
+  if (category == "Column") return R"(\b\d{3,4}\s*[xX]\s*\d{3,4}\b|^(?:[A-Z]{1,3}-)?\d?[A-Z]{0,2}C\d+[A-Z]?\b|COLUMN)";
+  if (category == "Beam") return R"(\d{2,4}\s*\(w\)\s*x\s*\d{2,4}\s*\(h\)|^(?:[A-Z]{1,3}-)?\d*[A-Z]{0,3}B\d+[A-Z]?\b|BEAM)";
+  if (category == "Slab") return R"(SLAB|THK|THICKNESS|^(?:[A-Z]{1,3}-)?\d*[A-Z]{0,2}SP?\d+[A-Z]?\b|\bCIS\b)";
   if (category == "Wall") return R"(WALL|^\d*[A-Z]{0,2}W\d+[A-Z]?\b)";
   return {};
 }
 
-std::string sheet_digest(const json& hits, const GridFrame& frame, std::size_t max_lines) {
+std::string measured_digest(const json& located) {
+  auto spot = [](const json& grid, const json& holder) {
+    std::string s = std::format("[\"{}\",\"{}\"]", grid[0].get<std::string>(), grid[1].get<std::string>());
+    if (holder.contains("offset_mm")) s += std::format("{:+.0f}/{:+.0f}", holder["offset_mm"][0].get<double>(), holder["offset_mm"][1].get<double>());
+    return s;
+  };
+  std::vector<std::string> order;
+  std::map<std::string, std::pair<int, std::string>> groups;
+  for (const auto& e : located.value("elements", json::array())) {
+    const json& m = e["measured_mm"];
+    // Sizes to the nearest 50 mm: the plot is no finer, and equal elements stay in one group.
+    auto round50 = [&](const char* k) { return std::round(m.value(k, 0.0) / 50) * 50; };
+    std::string name = e["mark"].is_string() ? "\"" + e["mark"].get<std::string>() + "\"" : std::string("no mark");
+    if (e.contains("figured_size")) name += " " + e["figured_size"].get<std::string>();
+    if (m.contains("diameter")) name += std::format(" (drawn round, about {:.0f})", round50("diameter"));
+    else if (m.contains("depth")) name += std::format(" (drawn about {:.0f} x {:.0f})", round50("width"), round50("depth"));
+    else if (m.contains("width")) name += std::format(" (drawn about {:.0f} wide)", round50("width"));
+    std::string where = e.contains("at_grid") ? spot(e["at_grid"], e) : spot(e["start"]["grid"], e["start"]) + " > " + spot(e["end"]["grid"], e["end"]);
+    if (e.contains("rotation_deg")) where += std::format(" turned {:.0f} deg", e["rotation_deg"].get<double>());
+    if (!groups.contains(name)) order.push_back(name);
+    auto& g = groups[name];
+    g.second += (g.first++ ? "; " : "") + where;
+  }
+  if (order.empty()) return {};
+  std::string out =
+      "Positions measured on the PDF's own lines, as grid intersection [V,H] and, where the element is NOT on it, the offset dx/dy in mm (x right, "
+      "y up). Build them exactly there: at_grid (or grid) for the intersection and \"offset_mm\": [dx, dy] for the offset. No offset means "
+      "centred on the intersection. Drawn sizes are only a check on the figured ones:\n";
+  for (const auto& name : order) out += std::format("- {} x{}: {}\n", name, groups[name].first, groups[name].second);
+  if (const json left = located.value("marks_without_shape", json::array()); !left.empty())
+    out += std::format("{} more marks have no shape the detector recognised: look at them with crop_region.\n", left.size());
+  return out;
+}
+
+std::string sheet_digest(const json& hits, const GridFrame& frame, std::size_t max_lines, std::size_t max_places) {
   if (!hits.is_array() || hits.empty()) return {};
-  constexpr std::size_t kMaxPlaces = 400;  // per text: a tender plan repeats one column mark hundreds of times
   constexpr double kMargin = 1500;  // mm past the outer grid lines still counts as "on the plan"
   struct Group {
     int count = 0;
@@ -136,7 +169,7 @@ std::string sheet_digest(const json& hits, const GridFrame& frame, std::size_t m
       }
       const auto& g = on[t];
       std::string where;
-      const std::size_t shown = std::min<std::size_t>(g.where.size(), kMaxPlaces);
+      const std::size_t shown = std::min<std::size_t>(g.where.size(), max_places);
       for (std::size_t i = 0; i < shown; ++i) where += (i ? "; " : "") + g.where[i];
       if (g.where.size() > shown) where += std::format("; +{} more", g.where.size() - shown);
       out += std::format("- \"{}\" x{}: {}\n", t, g.count, where);

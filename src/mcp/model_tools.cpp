@@ -27,7 +27,8 @@ namespace {
 json num() { return {{"type", "number"}}; }
 json str() { return {{"type", "string"}, {"minLength", 1}}; }
 json point() {
-  return {{"description", "Either [x, y] in mm, or {\"grid\": [\"A\", \"1\"]} for the intersection of two grid lines"},
+  return {{"description", "Either [x, y] in mm, or {\"grid\": [\"A\", \"1\"]} for the intersection of two grid lines; "
+                           "add \"offset_mm\": [dx, dy] (x right, y up) when it is not on the intersection"},
           {"type", {"array", "object"}}};
 }
 json evidence_schema() {
@@ -136,10 +137,18 @@ std::pair<std::string, std::string> grid_pair(const json& g) {
   return {labels[0], labels[1]};
 }
 
+// offset_mm as locate_elements gives it: [dx, dy], x right and y up.
+Vec2 moved(Vec2 p, const json& j) {
+  if (!j.contains("offset_mm") || j["offset_mm"].is_null()) return p;
+  const json& o = j["offset_mm"];
+  if (!o.is_array() || o.size() != 2 || !o[0].is_number() || !o[1].is_number()) throw ModelError("offset_mm must be [dx, dy] in mm");
+  return {p.x + o[0].get<double>(), p.y + o[1].get<double>()};
+}
+
 Vec2 resolve_point(const Document& doc, const json& p) {
   if (p.is_array() && p.size() == 2 && p[0].is_number() && p[1].is_number()) return {p[0].get<double>(), p[1].get<double>()};
   if (p.is_object() && p.contains("grid") && p["grid"].is_array() && p["grid"].size() == 2)
-    return grid_intersection(doc, p["grid"][0].get<std::string>(), p["grid"][1].get<std::string>());
+    return moved(grid_intersection(doc, p["grid"][0].get<std::string>(), p["grid"][1].get<std::string>()), p);
   throw ModelError("point must be [x, y] or {\"grid\": [\"A\", \"1\"]}");
 }
 
@@ -221,7 +230,10 @@ json run_batch(Document& doc, const json& args, const char* field, ModelToolHook
 
 
 Upserted upsert(Document& doc, const std::string& key, ElementData data, Provenance prov) {
-  const bool existed = doc.find_by_key(doc.open_step_id(), key).has_value();
+  const auto same_key = doc.find_by_key(doc.open_step_id(), key);
+  const bool existed = same_key.has_value();
+  if (existed && said_by_user(doc.find(*same_key)->provenance) && !said_by_user(prov))
+    return {*same_key, key, "kept", "the user edited this one: left as it is"};
   // Another sheet, or a correction, showing something that is already built: edit it, never build a second one.
   if (const Element* twin = existed ? nullptr : find_at_same_place(doc, data)) {
     const ElementId id = twin->id;
@@ -352,13 +364,15 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
 
   server.add_tool(
       {"place_columns",
-       "Place columns. Position with x,y in mm or at_grid ['A','1'] (grid intersection). Columns span base_level to top_level.",
+       "Place columns. Position with x,y in mm or at_grid ['A','1'] (grid intersection), plus offset_mm [dx,dy] when the column is not centred on "
+       "the intersection (locate_elements measures it). Columns span base_level to top_level.",
        batch("columns", item({{"type", str()},
                               {"base_level", str()},
                               {"top_level", str()},
                               {"x", num()},
                               {"y", num()},
                               {"at_grid", {{"type", {"array", "object"}}, {"description", "two grid labels, e.g. [\"A\", \"1\"]"}}},
+                              {"offset_mm", {{"type", "array"}, {"items", num()}, {"minItems", 2}, {"maxItems", 2}, {"description", "from at_grid: [x right, y up]"}}},
                               {"rotation_deg", num()}},
                              {"type", "base_level", "top_level"})),
        [d, hooks](const json& a) {
@@ -367,11 +381,12 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
            std::optional<std::pair<std::string, std::string>> g;
            if (it.contains("at_grid")) {
              g = grid_pair(it["at_grid"]);
-             pos = grid_intersection(*d, g->first, g->second);
+             pos = moved(grid_intersection(*d, g->first, g->second), it);
            } else if (it.contains("x") && it.contains("y")) pos = {it["x"].get<double>(), it["y"].get<double>()};
            else throw ModelError("give either x and y, or at_grid");
            std::string base = it["base_level"];
-           std::string key = it.value("key", g ? std::format("col:{}:{}/{}", base, g->first, g->second)
+           const bool on_grid = g && pos == grid_intersection(*d, g->first, g->second);
+           std::string key = it.value("key", on_grid ? std::format("col:{}:{}/{}", base, g->first, g->second)
                                                : std::format("col:{}:{},{}", base, fmt_mm(pos.x), fmt_mm(pos.y)));
            return upsert(*d, key, Column{it["type"], base, it["top_level"], pos, it.value("rotation_deg", 0.0)}, provenance_from(it, hooks->confidence_threshold));
          })};

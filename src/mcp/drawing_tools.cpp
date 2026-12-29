@@ -1,4 +1,5 @@
 #include "core/utf8.hpp"
+#include "drawing/vectors.hpp"
 #include "mcp/drawing_tools.hpp"
 
 #include <algorithm>
@@ -37,10 +38,156 @@ ToolOutput image_output(const drawing::RenderResult& r, const std::string& sheet
           drawing::encode_png(r.image)};
 }
 
+json spot_json(const drawing::GridSpot& s) {
+  json j = {{"grid", {s.v, s.h}}};
+  if (s.dx != 0 || s.dy != 0) j["offset_mm"] = {s.dx, s.dy};
+  return j;
+}
+
+// The sheet's grid with every line moved onto the drawn one. Throws when detect_grids has not succeeded on it yet.
+drawing::SheetFrame frame_of(const DrawingContext& ctx, const std::string& sheet_id) {
+  auto it = ctx.grids.find(sheet_id);
+  if (it == ctx.grids.end()) throw ToolError("call detect_grids on this sheet first: positions are measured from its grid lines");
+  auto f = drawing::sheet_frame(it->second, ctx.sheets.vectors(sheet_id));
+  if (!f.ok()) throw ToolError("this sheet has no usable grid, so nothing on it can be measured in mm");
+  return f;
+}
+
+// Measuring and positioning on the PDF's own lines, for elements that do not sit on a grid intersection.
+void register_vector_tools(McpServer& server, DrawingContext* ctx) {
+  server.add_tool(
+      {"locate_elements",
+       "Find where columns, beams or walls are drawn on a plan, from the PDF's own lines (not from a picture). Each comes as the nearest grid "
+       "intersection [V,H] plus offset_mm [x right, y up]; no offset_mm means exactly on the intersection. Pass both on to place_columns "
+       "(at_grid, offset_mm) or as the start and end of create_beams / create_walls. measured_mm checks the figured size; it does not replace it.",
+       {{"type", "object"},
+        {"properties",
+         {{"sheet_id", sheet_id_schema()},
+          {"category", {{"type", "string"}, {"enum", {"Column", "Beam", "Wall"}}}},
+          {"mark", {{"type", "string"}, {"description", "only this type mark, e.g. C9"}}},
+          {"off_grid_only", {{"type", "boolean"}}},
+          {"bbox", rect_schema()},
+          {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 2000}}}}},
+        {"required", {"sheet_id", "category"}},
+        {"additionalProperties", false}},
+       [ctx](const json& a) {
+         const auto& s = ctx->sheets.at(a["sheet_id"]);
+         const auto frame = frame_of(*ctx, s.id);
+         std::optional<drawing::Rect> box;
+         if (a.contains("bbox")) box = a["bbox"].get<drawing::Rect>();
+         const auto found = drawing::locate_elements(a["category"], s.spans, ctx->sheets.vectors(s.id), frame, box);
+         const std::string mark = a.value("mark", std::string{});
+         const bool off_grid_only = a.value("off_grid_only", false);
+         const std::size_t limit = a.value("limit", 60);
+         json elements = json::array();
+         std::size_t count = 0;
+         for (const auto& e : found.elements) {
+           const bool off = e.at.dx != 0 || e.at.dy != 0 || (e.end && (e.end->dx != 0 || e.end->dy != 0));
+           if ((!mark.empty() && e.mark != mark) || (off_grid_only && !off)) continue;
+           if (++count > limit) continue;
+           json j = {{"mark", e.mark.empty() ? json(nullptr) : json(e.mark)}, {"bbox", e.bbox}};
+           if (!e.size.empty()) j["figured_size"] = e.size;
+           if (e.end) {
+             j["start"] = spot_json(e.at);
+             j["end"] = spot_json(*e.end);
+             j["measured_mm"] = {{"length", e.width_mm}};
+             if (e.depth_mm > 0) j["measured_mm"]["width"] = e.depth_mm;
+           } else {
+             j["at_grid"] = {e.at.v, e.at.h};
+             if (off) j["offset_mm"] = {e.at.dx, e.at.dy};
+             j["measured_mm"] = e.round ? json{{"diameter", e.width_mm}} : json{{"width", e.width_mm}, {"depth", e.depth_mm}};
+             if (e.rotation_deg != 0) j["rotation_deg"] = std::round(e.rotation_deg * 10) / 10;
+           }
+           elements.push_back(std::move(j));
+         }
+         json unplaced = json::array();
+         for (const auto& t : found.marks_without_shape)
+           if (mark.empty() || t.text.find(mark) != std::string::npos) unplaced.push_back({{"text", t.text}, {"bbox", t.bbox}});
+         return ToolOutput{{{"sheet_id", s.id},
+                            {"count", count},
+                            {"returned", elements.size()},
+                            {"precision_mm", std::round(frame.precision_mm)},
+                            {"elements", elements},
+                            {"marks_without_shape", unplaced}}};
+       }});
+
+  server.add_tool(
+      {"measure_drawing",
+       "Measure on the PDF's own lines. Give from and to [x, y] in sheet points for the distance between them (each point first moves to the drawn "
+       "corner, centre or line beside it), or a bbox to list the rectangles, circles and lines in it with their sizes in mm. Use it for the "
+       "position of something off the grid, or to check a size. Figured dimensions always win over a measured one.",
+       {{"type", "object"},
+        {"properties",
+         {{"sheet_id", sheet_id_schema()},
+          {"from", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}}},
+          {"to", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}}},
+          {"bbox", rect_schema()},
+          {"snap", {{"type", "boolean"}, {"description", "default true"}}}}},
+        {"required", {"sheet_id"}},
+        {"additionalProperties", false}},
+       [ctx](const json& a) {
+         const auto& s = ctx->sheets.at(a["sheet_id"]);
+         const auto frame = frame_of(*ctx, s.id);
+         const auto& vectors = ctx->sheets.vectors(s.id);
+         auto mm = [&](double pt) { return std::round(pt * frame.mm_per_pt); };
+         json out = {{"sheet_id", s.id}, {"mm_per_pt", frame.mm_per_pt}, {"precision_mm", std::round(frame.precision_mm)}};
+         if (a.contains("from") && a.contains("to")) {
+           auto point = [&](const json& p) {
+             const drawing::Point at{p[0].get<double>(), p[1].get<double>()};
+             return a.value("snap", true) ? drawing::snap(vectors, at) : drawing::Snap{at, ""};
+           };
+           const auto p = point(a["from"]), q = point(a["to"]);
+           auto end = [&](const drawing::Snap& x) {
+             json j = spot_json(drawing::spot(frame, x.p));
+             j["point"] = {x.p.x, x.p.y};
+             j["snapped_to"] = x.to.empty() ? json(nullptr) : json(x.to);
+             return j;
+           };
+           out["from"] = end(p);
+           out["to"] = end(q);
+           out["distance_mm"] = mm(std::hypot(q.p.x - p.p.x, q.p.y - p.p.y));
+           out["dx_mm"] = mm(q.p.x - p.p.x);
+           out["dy_mm"] = mm(p.p.y - q.p.y);
+         } else if (a.contains("bbox")) {
+           const auto box = a["bbox"].get<drawing::Rect>();
+           auto in = [&](drawing::Point p) { return p.x >= box[0] && p.x <= box[2] && p.y >= box[1] && p.y <= box[3]; };
+           json shapes = json::array(), lines = json::array();
+           for (const auto& v : vectors.shapes) {
+             if (!in(v.centre) || shapes.size() >= 100) continue;
+             // A filled shape with an outline is in the file twice; report the filled one.
+             auto same = [&](const drawing::VectorShape& o) {
+               return &o != &v && std::hypot(o.centre.x - v.centre.x, o.centre.y - v.centre.y) < 0.3 && std::abs(o.width - v.width) < 0.5 &&
+                      std::abs(o.height - v.height) < 0.5 && (o.filled != v.filled ? o.filled : &o < &v);
+             };
+             if (std::any_of(vectors.shapes.begin(), vectors.shapes.end(), same)) continue;
+             json j = {{"centre", spot_json(drawing::spot(frame, v.centre))}, {"filled", v.filled}, {"bbox", v.bbox()}};
+             if (v.kind == drawing::VectorShape::Kind::Circle) j["diameter_mm"] = mm(v.width);
+             else j["width_mm"] = mm(v.width), j["depth_mm"] = mm(v.height);
+             if (v.angle_deg != 0) j["rotation_deg"] = -std::round(v.angle_deg * 10) / 10;
+             shapes.push_back(std::move(j));
+           }
+           std::vector<const drawing::Segment*> segments;
+           for (const auto& v : vectors.segments)
+             if (in(v.a) && in(v.b)) segments.push_back(&v);
+           auto length = [](const drawing::Segment* v) { return std::hypot(v->b.x - v->a.x, v->b.y - v->a.y); };
+           std::sort(segments.begin(), segments.end(), [&](auto* x, auto* y) { return length(x) > length(y); });
+           for (std::size_t i = 0; i < segments.size() && i < 60; ++i)
+             lines.push_back({{"from", {segments[i]->a.x, segments[i]->a.y}}, {"to", {segments[i]->b.x, segments[i]->b.y}}, {"length_mm", mm(length(segments[i]))}});
+           out["shapes"] = shapes;
+           out["lines"] = lines;
+           out["lines_in_area"] = segments.size();
+         } else {
+           throw ToolError("give from and to, or a bbox");
+         }
+         return ToolOutput{out};
+       }});
+}
+
 }  // namespace
 
 void register_drawing_tools(McpServer& server, DrawingContext& ctx_ref) {
   DrawingContext* ctx = &ctx_ref;
+  register_vector_tools(server, ctx);
 
   server.add_tool({"add_drawings", "Attach PDF drawing files to the project. Each page becomes a sheet.",
                    {{"type", "object"},

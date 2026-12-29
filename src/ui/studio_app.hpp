@@ -29,6 +29,7 @@
 #include "mcp/server.hpp"
 #include "model/document.hpp"
 #include "ui/camera.hpp"
+#include "ui/properties_panel.hpp"
 #include "ui/renderer.hpp"
 #include "ui/view_cube.hpp"
 
@@ -152,6 +153,7 @@ class StudioApp {
   RenderOptions render_opts_;
   std::uint64_t uploaded_revision_ = ~0ull;
   bool fit_pending_ = true;
+  PropertiesState properties_;
   bool layout_built_ = false;
   std::deque<std::string> log_;
 

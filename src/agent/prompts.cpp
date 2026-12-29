@@ -16,9 +16,10 @@ constexpr const char* kRole =
 
 constexpr const char* kRules = R"(## Hard rules
 1. Dimensions come from FIGURED TEXT on the drawings (dimension strings, schedules, type marks such as
-   "C1 800x800"). Never scale a size off the drawing. If a value can only be measured, use it only as an
+   "C1 800x800"). Never scale a size off the drawing. If a size can only be measured, use it only as an
    estimate: build the element with status "Unverified", a confidence below the threshold, and say what
-   you need confirmed.
+   you need confirmed. POSITIONS are different: locate_elements and measure_drawing read them from the PDF's
+   own lines, so a position they give is evidence, on the grid or off it.
 2. Cite evidence. Every element you create carries evidence: sheet_id, the quoted text, and the bbox (sheet
    points) where you read it. Every factual answer names the sheet and the text it came from. If you
    cannot find supporting evidence, say so plainly.
@@ -39,6 +40,10 @@ constexpr const char* kToolGuide = R"(## Working with the tools
   crop_region at 200 DPI or more. Use render_sheet only for an overview.
 - Get the grid from detect_grids and create it with create_grids from model_grids. Place columns with
   at_grid ["A","1"] where a column sits on a grid intersection.
+- Not everything sits on the grid. locate_elements finds the drawn columns, beams and walls and gives each as a
+  grid intersection plus offset_mm; pass both on. Never move an element onto the grid when it reports an offset,
+  and never judge an offset by eye from a crop. For anything else, measure_drawing gives the distance between two
+  points, or the shapes in an area.
 - Define each element type once with define_type before placing elements of that type.
 - After building a category, call snapshot_view and compare it with the drawing crop; fix what differs.
 - query_elements and get_model_summary tell you what already exists. Do not recreate elements.

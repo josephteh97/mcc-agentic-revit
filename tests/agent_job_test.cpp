@@ -13,6 +13,7 @@
 #include "agent/teaching.hpp"
 #include "core/config.hpp"
 #include "core/utf8.hpp"
+#include "model/properties.hpp"
 #include "mcp/drawing_tools.hpp"
 #include "mcp/model_tools.hpp"
 #include "mock_vlm.hpp"
@@ -746,6 +747,24 @@ TEST(JobRunner, WallsLeaveTheColumnsAlone) {
   runner.run(job, pause);
   EXPECT_EQ(rig.count(model::Category::Column), 2);
   EXPECT_EQ(rig.count(model::Category::Wall), 1);
+}
+
+TEST(JobRunner, RerunKeepsWhatTheUserEdited) {
+  Rig rig("mcc_job_user_edit.mccbim");
+  MockServer srv(scripted);
+  rig.server.call_tool("place_columns", json::parse(columns_call("L2:Column:S1")));  // an earlier run of the same item
+  auto before = rig.doc.elements(model::Category::Column);
+  ASSERT_EQ(before.size(), 2u);
+  const auto id = before[0]->id;
+  model::set_property(rig.doc, {id}, "rotation_deg", "15");
+  VlmClient client(srv.config());
+  auto job = rig.job_with({"Column"});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.count(model::Category::Column), 2);
+  ASSERT_NE(rig.doc.find(id), nullptr);
+  EXPECT_DOUBLE_EQ(std::get<model::Column>(rig.doc.find(id)->data).rotation_deg, 15);
 }
 
 TEST(JobRunner, SheetShowingWhatIsAlreadyBuiltIsDoneNotNudged) {

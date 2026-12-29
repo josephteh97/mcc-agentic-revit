@@ -1,4 +1,5 @@
 #include "ui/studio_app.hpp"
+#include "ui/theme.hpp"
 
 #include <glad/glad.h>
 // glad must precede GLFW
@@ -120,7 +121,9 @@ bool StudioApp::init_window(bool visible) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
-    ImGui::StyleColorsDark();
+    float scale = 1, unused = 1;
+    glfwGetWindowContentScale(window_, &scale, &unused);
+    apply_theme(scale);
     ImGui_ImplGlfw_InitForOpenGL(window_, true);
     ImGui_ImplOpenGL3_Init("#version 330 core");
     glfwSetWindowUserPointer(window_, this);
@@ -858,7 +861,7 @@ void StudioApp::draw_viewport() {
     const auto& l = std::get<model::Level>(e->data);
     levels.insert({l.elevation, l.name});
   }
-  ImGui::SetNextItemWidth(140);
+  ImGui::SetNextItemWidth(px(140));
   if (ImGui::BeginCombo("Level", render_opts_.level_filter.empty() ? "All levels" : render_opts_.level_filter.c_str())) {
     if (ImGui::Selectable("All levels", render_opts_.level_filter.empty())) render_opts_.level_filter.clear();
     for (const auto& [_, name] : levels)
@@ -985,7 +988,7 @@ void StudioApp::draw_category_menu() {
       if (shown) render_opts_.hidden.erase(c);
       else render_opts_.hidden.insert(c);
     }
-    ImGui::SameLine(160);
+    ImGui::SameLine(px(160));
     ImGui::BeginDisabled(ids.empty());
     if (ImGui::SmallButton("Select all")) {
       select(ids);
@@ -1047,57 +1050,18 @@ void StudioApp::delete_selected() {
 }
 
 void StudioApp::draw_properties() {
-  if (!ImGui::Begin(kProperties)) {
-    ImGui::End();
-    return;
-  }
-  const model::Element* e = render_opts_.selected ? doc_.find(render_opts_.selected) : nullptr;
-  if (!e) {
-    ImGui::TextDisabled("Select an element in the 3D view.");
-    ImGui::End();
-    return;
-  }
-  ImGui::Text("%s  #%llu", model::to_string(e->category()), static_cast<unsigned long long>(e->id));
-  ImGui::TextDisabled("key: %s   level: %s", e->key.c_str(), level_of(*e));
-  if (!render_opts_.also_selected.empty()) ImGui::TextDisabled("(the first of %zu selected elements)", selection().size());
-  delete_button("##properties");
-  if (!doc_.find(render_opts_.selected)) {  // just deleted: e is gone
-    ImGui::End();
-    return;
-  }
-  ImGui::SeparatorText("Data");
-  ImGui::TextUnformatted(nlohmann::json(e->data).dump(2).c_str());
-  ImGui::SeparatorText("Provenance");
-  const auto& p = e->provenance;
-  ImGui::TextColored(p.status == model::Status::Unverified ? ImVec4(1, 0.6f, 0.2f, 1)
-                     : p.status == model::Status::Assumed  ? ImVec4(0.7f, 0.5f, 1, 1)
-                                                           : ImVec4(0.5f, 0.9f, 0.5f, 1),
-                     "%s", model::to_string(p.status));
-  if (p.status == model::Status::Assumed) ImGui::TextDisabled("(a best guess: the drawings do not give it and you could not confirm it)");
-  ImGui::SameLine();
-  ImGui::Text("confidence %.2f   step %s", p.confidence, p.step_id.c_str());
-  if (p.evidence.empty()) ImGui::TextDisabled("No evidence recorded.");
-  for (std::size_t i = 0; i < p.evidence.size(); ++i) {
-    const auto& ev = p.evidence[i];
-    ImGui::PushID(int(i));
-    ImGui::BulletText("%s: \"%s\"", ev.sheet_id.c_str(), ev.quote.c_str());
-    ImGui::SameLine();
-    if (ev.attachment_id) {
-      if (ImGui::SmallButton("Open screenshot")) view_attachment(ev.attachment_id);
-    } else if (ImGui::SmallButton("Show in drawing")) {
-      if (drawings_.sheets.find(ev.sheet_id)) {
-        viewer_.show(ev.sheet_id, ev.bbox);
-        ImGui::SetWindowFocus(kDrawings);
-      } else {
-        log("Sheet '" + ev.sheet_id + "' is not attached to this project (File > Add drawings...)");
-      }
-    }
-    if (!ev.memory_ids.empty()) {
-      std::string ids;
-      for (const auto& m : ev.memory_ids) ids += (ids.empty() ? "" : ", ") + m;
-      ImGui::TextDisabled("    memory used: %s", ids.c_str());
-    }
-    ImGui::PopID();
+  if (ImGui::Begin(kProperties)) {
+    PropertiesActions act;
+    act.locked = agent_busy_;
+    act.changed = [this] { dirty_ = true; };
+    act.draw_delete = [this] { delete_button("##properties"); };
+    act.has_source = [this](const model::Evidence& ev) { return ev.attachment_id != 0 || drawings_.sheets.find(ev.sheet_id) != nullptr; };
+    act.show_source = [this](const model::Evidence& ev) {
+      if (ev.attachment_id) return view_attachment(ev.attachment_id);
+      viewer_.show(ev.sheet_id, ev.bbox);
+      ImGui::SetWindowFocus(kDrawings);
+    };
+    draw_properties_panel(doc_, selection(), properties_, act);
   }
   ImGui::End();
 }

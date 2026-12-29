@@ -30,14 +30,14 @@ fs::path make_test_pdf() {
   for (int i = 0; i < 2; ++i) {
     FPDF_PAGE page = FPDFPage_New(doc, i, 400, 300);
     FPDF_FONT font = FPDFText_LoadStandardFont(doc, "Helvetica");
-    auto add = [&](const wchar_t* text, double x, double y) {
+    auto add = [&](const char16_t* text, double x, double y) {
       FPDF_PAGEOBJECT t = FPDFPageObj_CreateTextObj(doc, font, 12);
       FPDFText_SetText(t, reinterpret_cast<FPDF_WIDESTRING>(text));
       FPDFPageObj_Transform(t, 1, 0, 0, 1, x, y);
       FPDFPage_InsertObject(page, t);
     };
-    add(L"C1 800x800", 50, 250);  // near the top-left
-    add(L"5700", 300, 40);        // near the bottom-right
+    add(u"C1 800x800", 50, 250);  // near the top-left
+    add(u"5700", 300, 40);        // near the bottom-right
     if (i == 1) FPDFPage_SetRotation(page, 1);
     FPDFPage_GenerateContent(page);
     FPDF_ClosePage(page);
@@ -150,6 +150,22 @@ TEST(GridConvert, FiguredAndEstimatedBays) {
   // V extents 50..350 px span image y; y=300 is model 0, y=100 is 4000 -> y=350 is -1000, y=50 is 5000
   EXPECT_DOUBLE_EQ(r.model[0].start[1], -1000);
   EXPECT_DOUBLE_EQ(r.model[0].end[1], 5000);
+}
+
+TEST(GridConvert, OneFigureOverTwoBaysIsShared) {
+  // TGCH-TD-S-200-L3-00: "16800" is figured over two 8400 bays, and the detector gives it to one of them.
+  json bay = {{"pixel", 200}, {"mm", 8400}, {"estimated", false}}, wide = {{"pixel", 200}, {"mm", 16800}, {"estimated", false}},
+       none = {{"pixel", 200}, {"mm", nullptr}, {"estimated", false}};
+  json out = {{"ok", true},
+              {"result",
+               {{"v_lines", {100, 300, 500, 700, 900}}, {"h_lines", {100, 300}}, {"v_labels", {"1", "2", "3", "4", "5"}}, {"h_labels", {"B", "A"}},
+                {"v_extents", {{50, 350}, {50, 350}, {50, 350}, {50, 350}, {50, 350}}}, {"h_extents", {{60, 940}, {60, 940}}},
+                {"v_bays", {bay, wide, none, bay}}, {"h_bays", {bay}}, {"px_per_mm", 200.0 / 8400}, {"image_size", {1000, 500}}}}};
+  auto r = drawing::convert_grid_result(out, 480, 240);
+  std::vector<double> x;
+  for (const auto& m : r.model)
+    if (m.axis == 'V') x.push_back(m.start[0]);
+  EXPECT_EQ(x, (std::vector<double>{0, 8400, 16800, 25200, 33600}));
 }
 
 TEST(GridConvert, UnfiguredBayWithoutScaleStopsModel) {
@@ -279,4 +295,87 @@ TEST(DrawingTools, McpRoundTrip) {
   EXPECT_EQ(crop["content"][1]["type"], "image");
   EXPECT_EQ(crop["structuredContent"]["width_px"], 200);
   EXPECT_TRUE(call("crop_region", {{"sheet_id", "nope"}, {"bbox", {0, 0, 1, 1}}})["result"]["isError"]);
+}
+
+// The two vector tools on a real PDF page: 400x300 pt, grid 1/2 x A/B at 100 mm per point, one column 170 mm off line A.
+TEST(DrawingTools, LocateAndMeasure) {
+  drawing::DrawingSet init;
+  FPDF_DOCUMENT doc = FPDF_CreateNewDocument();
+  FPDF_PAGE page = FPDFPage_New(doc, 0, 400, 300);
+  auto line = [&](float x0, float y0, float x1, float y1) {
+    FPDF_PAGEOBJECT p = FPDFPageObj_CreateNewPath(x0, y0);
+    FPDFPath_LineTo(p, x1, y1);
+    FPDFPath_SetDrawMode(p, FPDF_FILLMODE_NONE, 1);
+    FPDFPage_InsertObject(page, p);
+  };
+  for (float x : {100.f, 184.f}) line(x, 80, x, 220);
+  for (float y : {110.f, 194.f}) line(80, y, 210, y);
+  auto box = [&](float cx, float cy, float w, float h) {
+    FPDF_PAGEOBJECT p = FPDFPageObj_CreateNewRect(cx - w / 2, cy - h / 2, w, h);
+    FPDFPath_SetDrawMode(p, FPDF_FILLMODE_WINDING, 1);
+    FPDFPage_InsertObject(page, p);
+  };
+  box(100, 194, 8, 8);
+  box(184, 108.3f, 11.5f, 8);
+  FPDF_FONT font = FPDFText_LoadStandardFont(doc, "Helvetica");
+  auto mark = [&](const char* text, double x, double y) {
+    std::vector<unsigned short> u;
+    for (const char* c = text; *c; ++c) u.push_back(static_cast<unsigned short>(*c));
+    u.push_back(0);
+    FPDF_PAGEOBJECT t = FPDFPageObj_CreateTextObj(doc, font, 4);
+    FPDFText_SetText(t, u.data());
+    FPDFPageObj_Transform(t, 1, 0, 0, 1, x, y);
+    FPDFPage_InsertObject(page, t);
+  };
+  mark("C1", 106, 200);
+  mark("C9", 192, 114);
+  FPDFPage_GenerateContent(page);
+  FPDF_ClosePage(page);
+  Writer w;
+  w.version = 1;
+  w.WriteBlock = [](FPDF_FILEWRITE* self, const void* data, unsigned long size) -> int {
+    static_cast<Writer*>(self)->data.append(static_cast<const char*>(data), size);
+    return 1;
+  };
+  FPDF_SaveAsCopy(doc, &w, 0);
+  FPDF_CloseDocument(doc);
+  const fs::path file = fs::temp_directory_path() / "mcc_test_vectors.pdf";
+  std::ofstream(file, std::ios::binary) << w.data;
+
+  mcp::McpServer server("t", "1");
+  mcp::DrawingContext ctx;
+  mcp::register_drawing_tools(server, ctx);
+  const std::string id = ctx.sheets.add_file(file).at(0);
+  EXPECT_TRUE(server.call_tool("locate_elements", {{"sheet_id", id}, {"category", "Column"}})["isError"]);  // no grid yet
+
+  drawing::GridResult g;
+  auto add = [&](const char* label, char axis, double pt, double mm) {
+    drawing::DetectedLine l;
+    l.label = label, l.axis = axis, l.pos_pt = pt, l.ext0_pt = 80, l.ext1_pt = 210;
+    g.lines.push_back(l);
+    drawing::ModelGridLine m;
+    m.label = label, m.axis = axis;
+    (axis == 'V' ? m.start[0] : m.start[1]) = mm;
+    (axis == 'V' ? m.end[0] : m.end[1]) = mm;
+    g.model.push_back(m);
+  };
+  add("1", 'V', 100.5, 0), add("2", 'V', 183.6, 8400), add("B", 'H', 106.4, 8400), add("A", 'H', 189.5, 0);  // as coarse as the real detector
+  ctx.grids[id] = g;
+
+  json r = server.call_tool("locate_elements", {{"sheet_id", id}, {"category", "Column"}, {"off_grid_only", true}});
+  ASSERT_FALSE(r["isError"]) << r.dump();
+  json found = r["structuredContent"]["elements"];
+  ASSERT_EQ(found.size(), 1u) << r["structuredContent"].dump(1);
+  EXPECT_EQ(found[0]["mark"], "C9");
+  EXPECT_EQ(found[0]["at_grid"], json({"2", "A"}));
+  EXPECT_NEAR(found[0]["offset_mm"][1].get<double>(), -170, 15);
+  EXPECT_NEAR(found[0]["measured_mm"]["width"].get<double>(), 1150, 15);
+
+  // centre to centre, from points a little beside them
+  json m = server.call_tool("measure_drawing", {{"sheet_id", id}, {"from", {100.2, 106.1}}, {"to", {184.1, 191.6}}})["structuredContent"];
+  EXPECT_NEAR(m["dx_mm"].get<double>(), 8400, 15) << m.dump();
+  EXPECT_NEAR(m["dy_mm"].get<double>(), -8570, 15) << m.dump();
+  json area = server.call_tool("measure_drawing", {{"sheet_id", id}, {"bbox", {170, 180, 200, 205}}})["structuredContent"];
+  ASSERT_EQ(area["shapes"].size(), 1u) << area.dump();
+  EXPECT_NEAR(area["shapes"][0]["depth_mm"].get<double>(), 800, 15);
 }

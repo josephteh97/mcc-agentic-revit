@@ -35,6 +35,42 @@ struct AxisStations {
   bool complete = true;
 };
 
+// A figured dimension can run over two or more bays ("16800" over 2 x 8400). The detector then gives all of it to one
+// bay and leaves the others unread. Where the drawn spacing shows that, share it out over the bays it covers.
+json share_long_dimensions(const std::vector<double>& px, json bays, const char* axis, std::vector<std::string>& notes) {
+  auto figured = [&](std::size_t i) { return i < bays.size() && bays[i].is_object() && bays[i].contains("mm") && bays[i]["mm"].is_number() && !bays[i].value("estimated", false); };
+  std::vector<double> ratios;
+  for (std::size_t i = 0; i + 1 < px.size(); ++i)
+    if (figured(i)) ratios.push_back(bays[i]["mm"].get<double>() / (px[i + 1] - px[i]));
+  if (ratios.size() < 3) return bays;
+  std::sort(ratios.begin(), ratios.end());
+  const double mm_per_px = ratios[ratios.size() / 2];
+  for (std::size_t i = 0; i + 1 < px.size(); ++i) {
+    if (!figured(i)) continue;
+    const double mm = bays[i]["mm"].get<double>();
+    if (mm < 1.3 * mm_per_px * (px[i + 1] - px[i])) continue;
+    std::size_t lo = i, hi = i;  // the unread bays on either side that make the drawn length fit
+    auto drawn = [&] { return mm_per_px * (px[hi + 1] - px[lo]); };
+    while (drawn() < 0.95 * mm) {
+      if (hi + 2 < px.size() && !figured(hi + 1)) ++hi;
+      else if (lo > 0 && !figured(lo - 1)) --lo;
+      else break;
+    }
+    if (std::abs(drawn() - mm) > 0.05 * mm) {
+      notes.push_back(std::format("{} bay {}: figured {:.0f} but drawn as about {:.0f}: please check it", axis, i + 1, mm, drawn()));
+      continue;
+    }
+    double left = mm;
+    for (std::size_t k = lo; k <= hi; ++k) {
+      const double part = k == hi ? left : std::round(mm * (px[k + 1] - px[k]) / (px[hi + 1] - px[lo]) / 50) * 50;
+      left -= part;
+      bays[k] = {{"mm", part}, {"raw", bays[k].is_object() ? bays[k].value("raw", json(nullptr)) : json(nullptr)}, {"estimated", false}};
+    }
+    notes.push_back(std::format("{} bays {} to {}: one figured dimension of {:.0f} covers them; shared out as drawn", axis, lo + 1, hi + 1, mm));
+  }
+  return bays;
+}
+
 AxisStations chain(const std::vector<double>& line_px, const json& bays, std::optional<double> px_per_mm,
                    const char* axis, std::vector<std::string>& notes) {
   AxisStations st;
@@ -105,6 +141,13 @@ GridResult convert_grid_result(const json& out, double sheet_w_pt, double sheet_
   std::vector<double> v_px = read_axis("v_lines", "v_labels", "v_extents", "v_twins", 'V');
   std::vector<double> h_px = read_axis("h_lines", "h_labels", "h_extents", "h_twins", 'H');
 
+  auto stations = [](std::vector<double> px) {
+    std::sort(px.begin(), px.end());
+    px.erase(std::unique(px.begin(), px.end()), px.end());
+    return px;
+  };
+  r.v_bays = share_long_dimensions(stations(v_px), r.v_bays, "V", r.notes);
+  r.h_bays = share_long_dimensions(stations(h_px), r.h_bays, "H", r.notes);
   AxisStations vs = chain(v_px, r.v_bays, r.px_per_mm, "V", r.notes);
   AxisStations hs = chain(h_px, r.h_bays, r.px_per_mm, "H", r.notes);
   if (vs.px.empty() || hs.px.empty() || !vs.complete || !hs.complete) {

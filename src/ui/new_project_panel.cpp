@@ -9,6 +9,7 @@
 #include "core/project_path.hpp"
 #include "core/utf8.hpp"
 #include "ui/studio_app.hpp"
+#include "ui/theme.hpp"
 
 namespace mcc::ui {
 
@@ -28,7 +29,7 @@ void StudioApp::draw_new_project() {
   if (!ImGui::IsPopupOpen("New project")) ImGui::OpenPopup("New project");
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(760, 0), ImGuiCond_Appearing);
+  ImGui::SetNextWindowSize(ImVec2(px(760), 0), ImGuiCond_Appearing);
   if (!ImGui::BeginPopupModal("New project", &np_.open, ImGuiWindowFlags_NoSavedSettings)) return;
 
   ImGui::TextWrapped("Start a new project: add the structural drawings, give it a name, choose the model, and the agent "
@@ -104,14 +105,14 @@ void StudioApp::draw_new_project() {
   ImGui::Separator();
   const bool ready = !np_.drawings.empty() && !target.empty() && np_.model[0] && !agent_busy_;
   ImGui::BeginDisabled(!ready);
-  if (ImGui::Button(np_.build_now ? "Create project and build" : "Create project", ImVec2(220, 0))) create_new_project();
+  if (ImGui::Button(np_.build_now ? "Create project and build" : "Create project", ImVec2(px(220), 0))) create_new_project();
   ImGui::EndDisabled();
   if (!ready && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     ImGui::SetTooltip("%s", agent_busy_ ? "The agent is working on the current project: pause it first."
                             : np_.drawings.empty() ? "Add at least one PDF drawing."
                                                    : "Give the project a name and a model.");
   ImGui::SameLine();
-  if (ImGui::Button("Cancel", ImVec2(100, 0))) np_.open = false;
+  if (ImGui::Button("Cancel", ImVec2(px(100), 0))) np_.open = false;
   if (!np_.open) ImGui::CloseCurrentPopup();
   ImGui::EndPopup();
 }

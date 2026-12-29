@@ -27,7 +27,7 @@ struct DrawingContext {
 };
 
 // Registers: add_drawings, list_sheets, render_sheet, crop_region, search_text, read_text,
-// set_sheet_info, detect_grids.
+// set_sheet_info, detect_grids, locate_elements, measure_drawing.
 void register_drawing_tools(McpServer& server, DrawingContext& ctx);
 
 }  // namespace mcc::mcp

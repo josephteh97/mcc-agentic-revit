@@ -56,7 +56,8 @@ json AgentLoop::tools_for(Purpose purpose) const {
     return out;
   }
   static const std::set<std::string> read_only = {"list_sheets",    "render_sheet",      "crop_region",       "search_text",
-                                                  "read_text",      "detect_grids",      "query_elements",    "get_model_summary",
+                                                  "read_text",      "locate_elements", "measure_drawing",
+                                                  "detect_grids",      "query_elements",    "get_model_summary",
                                                   "snapshot_view",  "memory_lookup_term", "memory_lookup_image", "memory_search", "get_job_state"};
   json out = json::array();
   for (const auto& t : all)

@@ -88,7 +88,11 @@ json JobRunner::tool(const std::string& name, const json& args) { return server_
 void JobRunner::clear_step(const std::string& step_id) {
   json q = tool("query_elements", {{"step_id", step_id}, {"limit", 2000}});
   json ids = json::array();
-  for (const auto& e : q.value("structuredContent", json::object()).value("elements", json::array())) ids.push_back(e["id"]);
+  for (const auto& e : q.value("structuredContent", json::object()).value("elements", json::array())) {
+    // What the user edited or confirmed stays; the create tools then leave it alone.
+    const json evidence = e.value("provenance", json::object()).value("evidence", json::array());
+    if (std::none_of(evidence.begin(), evidence.end(), [](const json& ev) { return ev.value("sheet_id", "") == "user"; })) ids.push_back(e["id"]);
+  }
   if (!ids.empty()) {
     tool("delete_elements", {{"ids", ids}});
     log(std::format("  cleared {} element(s) left by an earlier run of {}", ids.size(), step_id));
@@ -480,12 +484,17 @@ std::string JobRunner::sheet_evidence(const WorkItem& item) {
   const std::string pattern = category_text_pattern(item.category);
   if (pattern.empty() || item.sheet_id.empty()) return {};
   json hits_res = tool("search_text", {{"pattern", pattern}, {"regex", true}, {"sheet_id", item.sheet_id}, {"limit", 600}});
-  if (hits_res.value("isError", false)) return {};
-  json hits = hits_res.value("structuredContent", json::object()).value("hits", json::array());
-  if (hits.empty()) return {};
+  json hits = hits_res.value("isError", false) ? json::array() : hits_res.value("structuredContent", json::object()).value("hits", json::array());
   json grid = tool("detect_grids", {{"sheet_id", item.sheet_id}});
   GridFrame frame = grid.value("isError", false) ? GridFrame{} : grid_frame(grid.value("structuredContent", json::object()));
-  return sheet_digest(hits, frame);
+  std::string measured;
+  if (frame.ok() && item.category != "Slab") {
+    json located = tool("locate_elements", {{"sheet_id", item.sheet_id}, {"category", item.category}, {"limit", 1000}});
+    if (!located.value("isError", false)) measured = measured_digest(located.value("structuredContent", json::object()));
+    if (!measured.empty()) log(std::format("    measured {} {} on the drawing's lines", located["structuredContent"].value("count", 0), plural(item.category)));
+  }
+  // With measured positions the text is only needed for names and sizes.
+  return measured + sheet_digest(hits, frame, 40, measured.empty() ? 400 : 3);
 }
 
 JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std::string& instructions, const std::atomic<bool>& pause) {

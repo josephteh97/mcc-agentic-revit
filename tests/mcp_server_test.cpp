@@ -95,6 +95,24 @@ TEST_F(Fixture, AtGridAcceptsTheShapesSmallModelsWrite) {
   EXPECT_EQ(bad["structuredContent"]["error_count"], 1);
 }
 
+TEST_F(Fixture, OffsetPlacesElementsOffTheGrid) {
+  clear(doc, model::Category::Column);
+  clear(doc, model::Category::Beam);
+  json r = call(server, "place_columns",
+                {{"step_id", "off"},
+                 {"columns", {{{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"at_grid", {"A", "1"}}, {"offset_mm", {0, -170}}},
+                              {{"type", "C1 800x800"}, {"base_level", "L1"}, {"top_level", "L2"}, {"at_grid", {"A", "1"}}, {"offset_mm", {3000, 500}}}}}});
+  ASSERT_EQ(r["structuredContent"]["ok_count"], 2) << r.dump();
+  auto columns = doc.elements(model::Category::Column);
+  ASSERT_EQ(columns.size(), 2u);
+  EXPECT_EQ(std::get<model::Column>(columns[0]->data).position, (model::Vec2{0, -170}));
+  EXPECT_EQ(std::get<model::Column>(columns[1]->data).position, (model::Vec2{3000, 500}));
+  json b = call(server, "create_beams",
+                {{"beams", {{{"type", "B1 400x700"}, {"level", "L2"}, {"start", {{"grid", {"A", "1"}}, {"offset_mm", {0, 2100}}}}, {"end", {{"grid", {"B", "1"}}, {"offset_mm", {0, 2100}}}}}}}});
+  ASSERT_EQ(b["structuredContent"]["ok_count"], 1) << b["structuredContent"].dump();
+  EXPECT_DOUBLE_EQ(std::get<model::Beam>(doc.elements(model::Category::Beam)[0]->data).start.y, 2100);
+}
+
 TEST_F(Fixture, WallTopMustBeAboveItsBase) {
   json r = call(server, "create_walls",
                 {{"walls", {{{"type", "W1 300"}, {"base_level", "L2"}, {"top_level", "L1"}, {"start", {0, 0}}, {"end", {3000, 0}}}}}});

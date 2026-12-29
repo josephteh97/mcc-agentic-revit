@@ -1,4 +1,5 @@
 #include "ui/drawing_viewer.hpp"
+#include "ui/theme.hpp"
 
 #include <glad/glad.h>
 #include <imgui.h>
@@ -85,7 +86,7 @@ void DrawingViewer::draw(const char* title, mcp::DrawingContext& ctx,
   ImGui::EndDisabled();
   ImGui::SameLine();
   ImGui::Checkbox("Grids", &show_grids_);
-  ImGui::SetNextItemWidth(160);
+  ImGui::SetNextItemWidth(px(160));
   bool searched = ImGui::InputTextWithHint("##find", "find text...", search_, sizeof search_, ImGuiInputTextFlags_EnterReturnsTrue);
   ImGui::SameLine();
   if (ImGui::Button("Find") || searched) {

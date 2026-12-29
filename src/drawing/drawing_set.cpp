@@ -1,15 +1,16 @@
 #include "core/utf8.hpp"
 #include "drawing/drawing_set.hpp"
+#include "drawing/vectors.hpp"
 
 #include <fpdf_edit.h>
 #include <fpdf_text.h>
 #include <fpdfview.h>
-#include <windows.h>
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <stdexcept>
+#include <utility>
 
 namespace mcc::drawing {
 
@@ -28,11 +29,21 @@ struct PdfiumLibrary {
 
 void ensure_library() { static PdfiumLibrary lib; }
 
-std::string utf16_to_utf8(const unsigned short* s, int len) {
-  if (len <= 0) return {};
-  int n = WideCharToMultiByte(CP_UTF8, 0, reinterpret_cast<const wchar_t*>(s), len, nullptr, 0, nullptr, nullptr);
-  std::string out(n, '\0');
-  WideCharToMultiByte(CP_UTF8, 0, reinterpret_cast<const wchar_t*>(s), len, out.data(), n, nullptr, nullptr);
+std::string to_utf8(const std::u32string& text) {
+  std::string out;
+  for (char32_t c : text) {
+    if (c < 0x80) {
+      out += char(c);
+    } else if (c < 0x800) {
+      out += {char(0xC0 | (c >> 6)), char(0x80 | (c & 0x3F))};
+    } else if (c >= 0xD800 && c < 0xE000) {
+      out += '?';  // half of a character
+    } else if (c < 0x10000) {
+      out += {char(0xE0 | (c >> 12)), char(0x80 | ((c >> 6) & 0x3F)), char(0x80 | (c & 0x3F))};
+    } else if (c < 0x110000) {
+      out += {char(0xF0 | (c >> 18)), char(0x80 | ((c >> 12) & 0x3F)), char(0x80 | ((c >> 6) & 0x3F)), char(0x80 | (c & 0x3F))};
+    }
+  }
   return out;
 }
 
@@ -58,6 +69,56 @@ std::string pdfium_error() {
   }
 }
 
+// Joins characters into words and lines along their own direction, so text at any angle (column marks are often
+// written at 45 degrees) comes out whole.
+template <class ToSheet>
+void read_text(FPDF_TEXTPAGE tp, ToSheet&& to_sheet, std::vector<TextSpan>& out) {
+  struct Run {
+    std::u32string text;
+    double angle = 0, size = 0;
+    double x = 0, y = 0;        // baseline start of the last character
+    double end = 0;             // where the last character ends, along the baseline from (x, y)
+    Rect box{1e18, 1e18, -1e18, -1e18};
+  } run;
+  auto flush = [&] {
+    std::string text = trim(to_utf8(run.text));
+    if (!text.empty()) out.push_back({text, run.box});
+    run = {};
+  };
+  const int n = FPDFText_CountChars(tp);
+  for (int i = 0; i < n; ++i) {
+    const unsigned code = FPDFText_GetUnicode(tp, i);
+    if (code == 0 || code == '\r' || code == '\n' || FPDFText_IsGenerated(tp, i) == 1) continue;  // breaks and gaps come from the geometry
+    double x = 0, y = 0, l = 0, r = 0, b = 0, t = 0;
+    if (!FPDFText_GetCharOrigin(tp, i, &x, &y) || !FPDFText_GetCharBox(tp, i, &l, &r, &b, &t)) continue;
+    const double angle = -FPDFText_GetCharAngle(tp, i);  // PDFium counts clockwise
+    const double size = std::max(1.0, FPDFText_GetFontSize(tp, i) > 1.5 ? FPDFText_GetFontSize(tp, i) : std::max(r - l, t - b));
+    // The character's extent along the baseline: its box seen in the text's own direction.
+    const double c = std::cos(angle), s = std::sin(angle);
+    double reach = 0;
+    for (auto [px, py] : {std::pair{l, b}, {l, t}, {r, b}, {r, t}}) reach = std::max(reach, (px - x) * c + (py - y) * s);
+    reach = std::min(reach, size * 1.1);
+    if (!run.text.empty()) {
+      const double along = (x - run.x) * c + (y - run.y) * s, across = -(x - run.x) * s + (y - run.y) * c;
+      const double turn = std::abs(std::remainder(angle - run.angle, 2 * 3.14159265358979));
+      const double space = along - run.end;
+      if (turn > 0.05 || std::abs(across) > 0.3 * size || along < -0.3 * size || space > 1.2 * size) flush();
+      else if (space > 0.18 * size && code != ' ' && run.text.back() != U' ') run.text.push_back(U' ');
+    }
+    if (run.text.empty()) run.angle = angle, run.size = size;
+    run.text.push_back(char32_t(code));
+    run.x = x;
+    run.y = y;
+    run.end = reach;
+    if (code == ' ') continue;
+    for (auto [px, py] : {std::pair{l, b}, {r, t}}) {
+      const auto [sx, sy] = to_sheet(px, py);
+      run.box = {std::min(run.box[0], sx), std::min(run.box[1], sy), std::max(run.box[2], sx), std::max(run.box[3], sy)};
+    }
+  }
+  flush();
+}
+
 }  // namespace
 
 struct DrawingSet::Doc {
@@ -74,6 +135,7 @@ DrawingSet::~DrawingSet() = default;
 
 void DrawingSet::clear() {
   sheets_.clear();
+  vectors_.clear();
   docs_.clear();
   ++revision_;
 }
@@ -130,23 +192,12 @@ std::vector<std::string> DrawingSet::add_file(const fs::path& pdf_in) {
 
     FPDF_TEXTPAGE tp = FPDFText_LoadPage(page);
     if (tp) {
-      const int rects = FPDFText_CountRects(tp, 0, -1);
-      for (int i = 0; i < rects; ++i) {
-        double l, t, r, b;
-        if (!FPDFText_GetRect(tp, i, &l, &t, &r, &b)) continue;
-        int len = FPDFText_GetBoundedText(tp, l, t, r, b, nullptr, 0);
-        std::vector<unsigned short> buf(std::size_t(len) + 1);
-        len = FPDFText_GetBoundedText(tp, l, t, r, b, buf.data(), len + 1);
-        while (len > 0 && buf[std::size_t(len) - 1] == 0) --len;  // count may include the terminator
-        std::string text = trim(utf16_to_utf8(buf.data(), len));
-        if (text.empty()) continue;
-        // page space (y up, unrotated) -> display space at 1 px per point
-        int x0, y0, x1, y1;
-        FPDF_PageToDevice(page, 0, 0, W, H, 0, l, t, &x0, &y0);
-        FPDF_PageToDevice(page, 0, 0, W, H, 0, r, b, &x1, &y1);
-        s.spans.push_back({text, {double(std::min(x0, x1)), double(std::min(y0, y1)), double(std::max(x0, x1)),
-                                  double(std::max(y0, y1))}});
-      }
+      read_text(tp, [&](double x, double y) {
+        // page space (y up, unrotated) -> display space, at 1000 px per point
+        int px = 0, py = 0;
+        FPDF_PageToDevice(page, 0, 0, W * 1000, H * 1000, 0, x, y, &px, &py);
+        return std::pair{px / 1000.0, py / 1000.0};
+      }, s.spans);
       FPDFText_ClosePage(tp);
     }
     s.raster = s.spans.empty();
@@ -210,6 +261,19 @@ RenderResult DrawingSet::render(const std::string& sheet_id, double dpi, std::op
   FPDFBitmap_Destroy(bmp);
   FPDF_ClosePage(page);
   return r;
+}
+
+const SheetVectors& DrawingSet::vectors(const std::string& sheet_id) const {
+  const Sheet& s = at(sheet_id);
+  auto& cached = vectors_[sheet_id];
+  if (!cached) {
+    const auto d = std::find_if(docs_.begin(), docs_.end(), [&](const auto& x) { return x->file == s.file; });
+    FPDF_PAGE page = d == docs_.end() ? nullptr : FPDF_LoadPage((*d)->doc, s.page);
+    if (!page) throw std::runtime_error("PDFium could not load page " + sheet_id);
+    cached = std::make_unique<SheetVectors>(read_page_vectors(page, s.width_pt, s.height_pt));
+    FPDF_ClosePage(page);
+  }
+  return *cached;
 }
 
 std::vector<TextHit> DrawingSet::search(const std::string& pattern, bool regex, bool case_sensitive,

@@ -16,6 +16,7 @@
 #include "agent/prompts.hpp"
 #include "core/utf8.hpp"
 #include "ui/studio_app.hpp"
+#include "ui/theme.hpp"
 
 namespace mcc::ui {
 
@@ -608,7 +609,7 @@ void StudioApp::draw_chat() {
                                         ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine);
   if (ImGui::IsItemActive() && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) paste_image();
   ImGui::SameLine();
-  send = ImGui::Button("Send", ImVec2(60, input_h - 8)) || send;
+  send = ImGui::Button("Send", ImVec2(px(60), input_h - 8)) || send;
   if (send) {
     std::string text = chat_input_;
     chat_input_[0] = 0;
@@ -650,9 +651,9 @@ void StudioApp::draw_progress() {
 
   if (ImGui::BeginTable("##items", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 28);
+    ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, px(28));
     ImGui::TableSetupColumn("Work item", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 80);
+    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, px(80));
     ImGui::TableSetupColumn("Result", ImGuiTableColumnFlags_WidthStretch, 3.0f);
     ImGui::TableHeadersRow();
     for (const auto& w : items_cache_) {
