@@ -1,4 +1,5 @@
 #include "ui/studio_app.hpp"
+#include "agent/missing_drawings.hpp"
 #include "ui/theme.hpp"
 
 #include <glad/glad.h>
@@ -378,6 +379,31 @@ void StudioApp::add_drawings(const std::vector<fs::path>& files) {
     } catch (const std::exception& ex) {
       log(std::string("error: ") + ex.what());
     }
+  }
+  if (!files.empty()) check_missing_drawings();
+}
+
+// Says which drawings the loaded ones refer to that are not here, and picks up the work that waited for one.
+void StudioApp::check_missing_drawings() {
+  std::vector<std::string> loaded;
+  for (const auto& s : drawings_.sheets.sheets()) loaded.push_back(s.id);
+  for (const auto& [id, info] : drawings_.sheet_info)
+    if (info.is_object() && info.contains("drawing_number") && info["drawing_number"].is_string()) loaded.push_back(info["drawing_number"]);
+  try {
+    if (jobs_) {
+      const auto arrived = agent::drawings_arrived(*jobs_, loaded);
+      cache_time_ = -1;
+      if (!arrived.numbers.empty())
+        post_chat("system", std::format("Thank you: {} is loaded now.{}", arrived.numbers.size() == 1 ? arrived.numbers[0] : std::format("{} drawings asked for", arrived.numbers.size()),
+                                        arrived.redo.empty() ? "" : std::format(" {} work item(s) waited for it. Press Resume in the Progress panel to do them again.", arrived.redo.size())));
+    }
+    nlohmann::json hits = nlohmann::json::array();
+    for (const auto& h : drawings_.sheets.search(agent::kDrawingNumberPattern, true, false, "", 2000)) hits.push_back({{"sheet_id", h.sheet_id}, {"text", h.span.text}, {"bbox", h.span.bbox}});
+    const std::string message = agent::missing_drawings_message(agent::find_missing_drawings(hits, loaded));
+    if (!message.empty() && message != missing_drawings_said_) post_chat("agent", message);
+    missing_drawings_said_ = message;
+  } catch (const std::exception& ex) {
+    log(std::string("could not look for missing drawings: ") + ex.what());
   }
 }
 

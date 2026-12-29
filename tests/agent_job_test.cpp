@@ -1,13 +1,19 @@
 #include <gtest/gtest.h>
 
+#include <fpdf_edit.h>
+#include <fpdf_save.h>
+#include <fpdfview.h>
+
 #include <atomic>
 #include <filesystem>
+#include <fstream>
 
 #include "agent/agent_loop.hpp"
 #include "agent/ingest.hpp"
 #include "agent/job_runner.hpp"
 #include "agent/job_store.hpp"
 #include "agent/job_tools.hpp"
+#include "agent/missing_drawings.hpp"
 #include "agent/planner.hpp"
 #include "agent/sheet_digest.hpp"
 #include "agent/teaching.hpp"
@@ -779,4 +785,237 @@ TEST(JobRunner, SheetShowingWhatIsAlreadyBuiltIsDoneNotNudged) {
   EXPECT_EQ(rig.count(model::Category::Column), 2);
   EXPECT_EQ(rig.store->items(job)[0].status, "done");
   for (const auto& l : rig.logs) EXPECT_EQ(l.find("nudged"), std::string::npos) << l;
+}
+
+// ---- the measured check: a plan with grid A/B x 1/2 at 100 mm per point and marked columns ----
+
+namespace {
+
+struct DrawnColumn {
+  float x, y;  // PDF points: A = 100, B = 184; 1 = 110, 2 = 194 (up)
+  const char* mark = "C1";
+};
+
+std::string add_plan(Rig& rig, const std::string& name, const std::vector<DrawnColumn>& columns) {
+  drawing::DrawingSet init;  // ensures PDFium is initialised
+  FPDF_DOCUMENT doc = FPDF_CreateNewDocument();
+  FPDF_PAGE page = FPDFPage_New(doc, 0, 400, 300);
+  auto line = [&](float x0, float y0, float x1, float y1) {
+    FPDF_PAGEOBJECT p = FPDFPageObj_CreateNewPath(x0, y0);
+    FPDFPath_LineTo(p, x1, y1);
+    FPDFPath_SetDrawMode(p, FPDF_FILLMODE_NONE, 1);
+    FPDFPage_InsertObject(page, p);
+  };
+  for (float x : {100.f, 184.f}) line(x, 80, x, 220);
+  for (float y : {110.f, 194.f}) line(80, y, 210, y);
+  FPDF_FONT font = FPDFText_LoadStandardFont(doc, "Helvetica");
+  for (const auto& c : columns) {
+    FPDF_PAGEOBJECT p = FPDFPageObj_CreateNewRect(c.x - 4, c.y - 4, 8, 8);
+    FPDFPath_SetDrawMode(p, FPDF_FILLMODE_WINDING, 1);
+    FPDFPage_InsertObject(page, p);
+    std::vector<unsigned short> u(c.mark, c.mark + std::string(c.mark).size());
+    u.push_back(0);
+    FPDF_PAGEOBJECT t = FPDFPageObj_CreateTextObj(doc, font, 4);
+    FPDFText_SetText(t, u.data());
+    FPDFPageObj_Transform(t, 1, 0, 0, 1, c.x + 6, c.y + 6);
+    FPDFPage_InsertObject(page, t);
+  }
+  FPDFPage_GenerateContent(page);
+  FPDF_ClosePage(page);
+  struct Writer : FPDF_FILEWRITE {
+    std::string data;
+  } w;
+  w.version = 1;
+  w.WriteBlock = [](FPDF_FILEWRITE* self, const void* data, unsigned long size) -> int {
+    static_cast<Writer*>(self)->data.append(static_cast<const char*>(data), size);
+    return 1;
+  };
+  FPDF_SaveAsCopy(doc, &w, 0);
+  FPDF_CloseDocument(doc);
+  const fs::path file = fs::temp_directory_path() / (name + ".pdf");
+  std::ofstream(file, std::ios::binary) << w.data;
+  const std::string id = rig.drawings.sheets.add_file(file).at(0);
+  drawing::GridResult g;
+  auto add = [&](const char* label, char axis, double pt, double mm) {
+    drawing::DetectedLine l;
+    l.label = label, l.axis = axis, l.pos_pt = pt, l.ext0_pt = 80, l.ext1_pt = 210;
+    g.lines.push_back(l);
+    drawing::ModelGridLine m;
+    m.label = label, m.axis = axis;
+    (axis == 'V' ? m.start[0] : m.start[1]) = mm;
+    (axis == 'V' ? m.end[0] : m.end[1]) = mm;
+    g.model.push_back(m);
+  };
+  add("A", 'V', 100, 0), add("B", 'V', 184, 8400), add("2", 'H', 106, 8400), add("1", 'H', 190, 0);
+  rig.drawings.grids[id] = g;
+  return id;
+}
+
+WorkItem plan_item(const std::string& sheet, const std::string& kind = "elements") {
+  WorkItem w;
+  w.kind = kind, w.storey = "L2", w.category = "Column", w.sheet_id = sheet;
+  w.key = kind + ":L2:Column:" + sheet;
+  w.title = "Build L2 columns from " + sheet;
+  return w;
+}
+
+// Builds A/1 and B/1 on its first turn, then only searches, as in the live run that left 62 questions.
+json builds_two_then_wanders(const json& req) {
+  for (const auto& m : req["messages"])
+    if (m["role"] == "tool") return reply_tool("get_model_summary", "{}");
+  return reply_tool("place_columns", json{{"columns",
+                                           {{{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"at_grid", {"A", "1"}}},
+                                            {{"type", "C1 800x800"}, {"base_level", "L2"}, {"top_level", "L3"}, {"at_grid", {"B", "1"}}}}},
+                                          {"confidence", 0.9},
+                                          {"evidence", {{{"sheet_id", "S"}, {"quote", "C1"}}}}}
+                                         .dump());
+}
+
+}  // namespace
+
+TEST(MeasuredCheck, EverythingBuiltMeansNoQuestionThoughTheAgentNeverSaidSo) {
+  Rig rig("mcc_job_measured1.mccbim");
+  MockServer srv(builds_two_then_wanders);
+  const auto s = add_plan(rig, "mcc_plan_a", {{100, 110}, {184, 110}});
+  VlmClient client(srv.config());
+  auto job = rig.store->create_job(json::object());
+  rig.store->add_items(job, {plan_item(s), plan_item(s, "check")});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  EXPECT_EQ(rig.count(model::Category::Column), 2);
+  EXPECT_TRUE(rig.store->uncertainties(job, "open").empty()) << rig.store->uncertainties(job, "open")[0].question;
+  for (const auto& w : rig.store->items(job)) EXPECT_EQ(w.status, "done") << w.key << w.result.dump();
+  for (const auto* e : rig.doc.elements(model::Category::Column)) EXPECT_EQ(e->provenance.status, model::Status::Verified);
+}
+
+TEST(MeasuredCheck, LeftOutColumnsArePlacedAndUnknownOnesAskedForOnce) {
+  Rig rig("mcc_job_measured2.mccbim");
+  MockServer srv(builds_two_then_wanders);
+  // C1 at A/2 is 170 mm below the line; C7 has no type; B/1 is drawn 120 mm to the right of where the agent puts it
+  const auto s = add_plan(rig, "mcc_plan_b", {{100, 110}, {185.2f, 110}, {100, 192.3f}, {184, 194, "C7"}});
+  VlmClient client(srv.config());
+  auto job = rig.store->create_job(json::object());
+  rig.store->add_items(job, {plan_item(s), plan_item(s, "check")});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  auto columns = rig.doc.elements(model::Category::Column);
+  ASSERT_EQ(columns.size(), 3u);
+  auto at = [&](double x, double y) {
+    return std::any_of(columns.begin(), columns.end(), [&](const model::Element* e) {
+      const auto p = std::get<model::Column>(e->data).position;
+      return std::hypot(p.x - x, p.y - y) < 15;
+    });
+  };
+  EXPECT_TRUE(at(0, 8230));
+  EXPECT_TRUE(at(8520, 0));
+  auto open = rig.store->uncertainties(job, "open");
+  ASSERT_EQ(open.size(), 1u);
+  EXPECT_NE(open[0].question.find("1 of 4 columns drawn on"), std::string::npos) << open[0].question;
+  EXPECT_NE(open[0].question.find("C7 at B/2"), std::string::npos) << open[0].question;
+}
+
+TEST(MeasuredCheck, APartPlanOfWhatStandsAlreadyCostsNoModelCall) {
+  Rig rig("mcc_job_measured3.mccbim");
+  int calls = 0;
+  MockServer srv([&](const json& req) { ++calls; return builds_two_then_wanders(req); });
+  const auto s0 = add_plan(rig, "mcc_plan_c0", {{100, 110}, {184, 110}});
+  const auto s1 = add_plan(rig, "mcc_plan_c1", {{184, 110}});
+  VlmClient client(srv.config());
+  auto job = rig.store->create_job(json::object());
+  rig.store->add_items(job, {plan_item(s0)});
+  JobRunner runner = rig.runner(&client, online_caps());
+  std::atomic<bool> pause{false};
+  runner.run(job, pause);
+  const int before = calls;
+  rig.store->add_items(job, {plan_item(s1)});
+  runner.run(job, pause);
+  EXPECT_EQ(calls, before);
+  EXPECT_EQ(rig.count(model::Category::Column), 2);
+}
+
+TEST(MeasuredCheck, BeamsMatchHoweverTheyAreSplit) {
+  json grids = {{{"data", {{"label", "A"}, {"start", {0, 0}}, {"end", {0, 9000}}}}}, {{"data", {{"label", "B"}, {"start", {8400, 0}}, {"end", {8400, 9000}}}}},
+                {{"data", {{"label", "1"}, {"start", {0, 0}}, {"end", {9000, 0}}}}}, {{"data", {{"label", "2"}, {"start", {0, 8400}}, {"end", {9000, 8400}}}}}};
+  auto beam = [](const char* v0, const char* h0, const char* v1, const char* h1) {
+    return json{{"mark", "B1"}, {"start", {{"grid", {v0, h0}}}}, {"end", {{"grid", {v1, h1}}}}, {"bbox", {0, 0, 1, 1}}, {"measured_mm", {{"length", 8400}}}};
+  };
+  json located = {{"elements", {beam("A", "1", "B", "1"), beam("A", "2", "B", "2"), beam("A", "1", "A", "2")}}};
+  json built = {{{"data", {{"start", {-400, 100}}, {"end", {4300, 100}}}}}, {{"data", {{"start", {0, 8400}}, {"end", {16800, 8400}}}}}};
+  const auto c = check_against_model("Beam", located, grids, built);
+  EXPECT_EQ(c.drawn, 3);
+  EXPECT_EQ(c.built, 2);
+  ASSERT_EQ(c.missing.size(), 1u);
+  EXPECT_EQ(missing_text(c.missing), "B1 at A/1 to A/2");
+}
+
+TEST(JobRunner, ANewBuildClosesTheOldQuestionsAboutTheSameWork) {
+  Rig rig("mcc_job_superseded.mccbim");
+  auto old = rig.store->create_job(json::object());
+  WorkItem w = plan_item("P"), other = plan_item("Q"), levels = plan_item("P");
+  w.key = "L2:Column:P", other.key = "L9:Column:Q", levels.key = "levels", levels.kind = "levels";
+  rig.store->add_items(old, {w, other, levels});
+  for (const auto& i : rig.store->items(old)) {
+    Uncertainty u;
+    u.job_id = old, u.item_id = i.id, u.question = i.key;
+    rig.store->add_uncertainty(u);
+  }
+  add_plan(rig, "P", {{100, 110}});
+  rig.drawings.sheet_info["P"] = {{"kind", "plan"}, {"storey", "L2"}};
+  JobRunner runner = rig.runner(nullptr, {});
+  runner.start({});
+  auto open = rig.store->uncertainties(old, "open");
+  ASSERT_EQ(open.size(), 2u);
+  EXPECT_EQ(open[0].question, "L9:Column:Q");
+  EXPECT_EQ(open[1].question, "levels");
+}
+
+// ---- drawings that are referred to but not loaded ----
+
+TEST(MissingDrawings, FoundInTheNotesOfTheLoadedSheets) {
+  // The notes of TGCH-TD-S-200-L3-00.
+  json hits = {{{"sheet_id", "TGCH-TD-S-200-L3-00"}, {"text", "4. ALL CONCRETE GRADE SHALL REFER TO TGCH-TD-S-100-RD-01 DRAWING."}, {"bbox", {0, 0, 1, 1}}},
+               {{"sheet_id", "TGCH-TD-S-200-L3-00"}, {"text", "11. ALL RS1 & WS1 SHALL REFER TO TGCH-TD-S-100-SD-06 DRAWING."}, {"bbox", {0, 0, 1, 1}}},
+               {{"sheet_id", "TGCH-TD-S-200-L3-01"}, {"text", "11. ALL RS1 & WS1 SHALL REFER TO TGCH-TD-S-100-SD-06 DRAWING."}, {"bbox", {0, 0, 1, 1}}},
+               {{"sheet_id", "TGCH-TD-S-200-L3-00"}, {"text", "TGCH-TD-S-200-L3-00"}, {"bbox", {0, 0, 1, 1}}},
+               {{"sheet_id", "TGCH-TD-S-200-L3-00"}, {"text", "SS-EN-1992-1-1"}, {"bbox", {0, 0, 1, 1}}}};
+  std::vector<std::string> loaded{"TGCH-TD-S-200-L3-00", "TGCH-TD-S-200-L3-01"};
+  auto m = find_missing_drawings(hits, loaded);
+  ASSERT_EQ(m.size(), 2u);
+  EXPECT_EQ(m[0].number, "TGCH-TD-S-100-RD-01");
+  EXPECT_EQ(m[1].number, "TGCH-TD-S-100-SD-06");
+  EXPECT_EQ(m[1].refs.size(), 2u);
+  loaded.push_back("tgch-td-s-100-sd-06_rev A");
+  EXPECT_EQ(find_missing_drawings(hits, loaded).size(), 1u);
+  EXPECT_FALSE(is_loaded("TGCH-TD-S-100-SD-0", {"TGCH-TD-S-100-SD-06"}));
+}
+
+TEST(MissingDrawings, OneQuestionPerDrawingThatClosesWhenItArrives) {
+  Rig rig("mcc_job_missing_drawing.mccbim");
+  auto job = rig.store->create_job(json::object());
+  rig.store->add_items(job, {plan_item("P1"), plan_item("P2")});
+  MissingDrawing m{"TGCH-TD-S-100-SD-06", {{{"sheet_id", "P1"}, {"quote", "ALL RS1 SHALL REFER TO TGCH-TD-S-100-SD-06"}, {"bbox", {0, 0, 1, 1}}}}};
+  ask_for_drawing(*rig.store, job, m);
+  ask_for_drawing(*rig.store, job, m);
+  ASSERT_EQ(rig.store->uncertainties(job, "open").size(), 1u);
+  for (const auto& w : rig.store->items(job)) {
+    Uncertainty u;
+    u.job_id = job, u.item_id = w.id;
+    u.question = "What is the thickness of RS1 slab? The drawing refers to TGCH-TD-S-100-SD-06 which is not loaded.";
+    rig.store->add_uncertainty(u);
+    EXPECT_EQ(fold_into_drawing_questions(*rig.store, w), 1);
+    rig.store->set_item_status(w.id, item_status::kDone, json::object());
+  }
+  auto open = rig.store->uncertainties(job, "open");
+  ASSERT_EQ(open.size(), 1u);
+  EXPECT_TRUE(open[0].question.starts_with("Please add drawing TGCH-TD-S-100-SD-06")) << open[0].question;
+  EXPECT_NE(open[0].question.find("Build L2 columns from P2"), std::string::npos) << open[0].question;
+
+  EXPECT_TRUE(drawings_arrived(*rig.store, {"P1", "P2"}).numbers.empty());
+  const auto a = drawings_arrived(*rig.store, {"P1", "P2", "TGCH-TD-S-100-SD-06"});
+  EXPECT_EQ(a.numbers.size(), 1u);
+  EXPECT_EQ(a.redo.size(), 2u);
+  EXPECT_TRUE(rig.store->uncertainties(job, "open").empty());
+  for (const auto& w : rig.store->items(job)) EXPECT_EQ(w.status, "pending");
 }

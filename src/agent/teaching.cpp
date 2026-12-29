@@ -452,7 +452,10 @@ ConfirmResult confirm_teaching(const TeachingProposal& p, ConfirmContext& ctx) {
     auto open = ctx.jobs->uncertainties(ctx.job_id, "open");
     for (const auto& w : ctx.jobs->items(ctx.job_id)) {
       if (w.status != item_status::kUncertain) continue;
-      bool still_open = std::any_of(open.begin(), open.end(), [&](const Uncertainty& u) { return u.item_id == w.id; });
+      bool still_open = std::any_of(open.begin(), open.end(), [&](const Uncertainty& u) { 
+        return u.item_id == w.id ||  // or it waits for a drawing that was asked for
+               std::any_of(u.evidence.begin(), u.evidence.end(), [&](const json& e) { return e.is_object() && e.value("item_id", std::int64_t{0}) == w.id; });
+      });
       if (!still_open) {
         ctx.jobs->set_item_status(w.id, item_status::kPending, json{{"summary", "requeued after the user's answer"}});
         ++r.requeued;

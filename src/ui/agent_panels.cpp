@@ -13,6 +13,7 @@
 #include "agent/agent_loop.hpp"
 #include "agent/context.hpp"
 #include "agent/job_runner.hpp"
+#include "agent/missing_drawings.hpp"
 #include "agent/prompts.hpp"
 #include "core/utf8.hpp"
 #include "ui/studio_app.hpp"
@@ -399,6 +400,11 @@ void StudioApp::start_build(bool resume) {
       agent::JobRunner runner(*mcp_, job_ctx_, *jobs_, caps.online() ? &client : nullptr, caps, cfg, h);
       if (!job_id) {
         job_id = runner.start({});
+        int wanted = 0;
+        for (const auto& u : jobs_->uncertainties(job_id, "open")) wanted += u.kind == agent::kDrawingKind;
+        if (wanted)
+          post_chat_async("agent", std::format("{} drawing(s) are referred to but not loaded. See Uncertainties and press \"Add drawing...\" there. I build "
+                                               "everything else meanwhile, and leave out what only those drawings define.", wanted));
         dispatcher_.call_sync([&] {
           current_job_ = job_id;
           cache_time_ = -1;
@@ -681,8 +687,31 @@ void StudioApp::draw_uncertainties() {
   if (open_cache_.empty()) {
     ImGui::TextDisabled("No open questions.");
   } else {
-    ImGui::TextDisabled("%zu open question(s). Answer one and the agent learns from it (you confirm what it learned).", open_cache_.size());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%zu open question(s). Answer one and the agent learns from it (you confirm what it learned).", open_cache_.size());
+    ImGui::PopStyleColor();
+    ImGui::BeginDisabled(agent_busy_);
+    if (ImGui::SmallButton("Dismiss all...")) ImGui::OpenPopup("Dismiss all questions");
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopupModal("Dismiss all questions", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      ImGui::Text("Dismiss all %zu open questions?", open_cache_.size());
+      ImGui::TextDisabled("The model does not change. Unverified elements stay orange.");
+      if (ImGui::Button("Dismiss all") && jobs_) {
+        for (const auto& u : open_cache_) jobs_->resolve_uncertainty(u.id, "dismissed");
+        log(std::format("{} question(s) dismissed", open_cache_.size()));
+        cache_time_ = -1;
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
+    }
   }
+  // The next small button on this line if it fits, else on a new one.
+  auto next_button = [](const char* label) {
+    const float width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
+    if (ImGui::GetItemRectMax().x + width < ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
+  };
   for (const auto& u : open_cache_) {
     ImGui::PushID(int(u.id));
     ImGui::Separator();
@@ -698,27 +727,34 @@ void StudioApp::draw_uncertainties() {
         if (id.is_number_integer()) ids.push_back(id.get<model::ElementId>());
       select(ids);
     }
+    const bool wants_drawing = u.kind == agent::kDrawingKind;
+    if (wants_drawing) {
+      ImGui::BeginDisabled(agent_busy_);
+      if (ImGui::SmallButton("Add drawing...")) add_drawings(pdf_dialog());
+      ImGui::EndDisabled();
+      if (agent_busy_ && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Press Pause in the Progress panel first.");
+    }
     std::string sheet;
     for (const auto& e : u.evidence)
       if (e.is_object() && e.contains("sheet_id")) sheet = e["sheet_id"];
     if (!sheet.empty() && drawings_.sheets.find(sheet)) {
-      if (!u.element_ids.empty()) ImGui::SameLine();
+      if (!u.element_ids.empty() || wants_drawing) next_button("Show drawing");
       if (ImGui::SmallButton("Show drawing")) {
         viewer_.show(sheet);
         ImGui::SetWindowFocus(kDrawings);
       }
     }
-    if (!u.element_ids.empty() || (!sheet.empty() && drawings_.sheets.find(sheet))) ImGui::SameLine();
+    if (!u.element_ids.empty() || wants_drawing || (!sheet.empty() && drawings_.sheets.find(sheet))) next_button("Answer");
     ImGui::BeginDisabled(agent_busy_);
     if (ImGui::SmallButton(answering_id_ == u.id ? "Answering..." : "Answer")) {
       answering_id_ = u.id;
       answer_buf_[0] = 0;
     }
-    ImGui::SameLine();
+    next_button("Can't answer");
     if (ImGui::SmallButton("Can't answer")) cannot_answer(u);
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("The drawings and you don't have it: keep the agent's best guess, marked Assumed (purple)");
-    ImGui::SameLine();
+    next_button("Dismiss");
     if (ImGui::SmallButton("Dismiss") && jobs_) {
       jobs_->resolve_uncertainty(u.id, "dismissed");
       cache_time_ = -1;

@@ -293,6 +293,11 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
   `locate_elements` (position: grid intersection + offset_mm) and `measure_drawing` (distances and sizes). place_columns and the
   beam / wall / slab points take `offset_mm`. On TGCH-TD-S-200-L3-00 (1:400): 437 columns, 46 off the grid, about 35 mm precision;
   2 C9 marks without a shape. Slabs are not located. A figured dimension over several bays is now shared between them (16800 = 2 x 8400).
+- Questions (2026-12-29): a live run left 62, most about work that stood. An item is now judged by comparing the measured drawing with
+  the model (`agent/sheet_check`), not by whether the model said it was done; columns left out are placed when their type is certain;
+  a part plan that shows nothing new costs no model call; a rerun or new build closes its old questions. "Dismiss all..." added.
+- Missing drawings (2026-12-29): numbers in the notes that are not loaded (`agent/missing_drawings`) give one question each, with "Add
+  drawing...". The agent leaves out what only they define; when the drawing arrives the question closes and that work is queued again.
 
 ### Memory retrieval (light RAG, 2026-12-09)
 

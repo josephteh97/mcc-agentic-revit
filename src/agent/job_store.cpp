@@ -263,6 +263,16 @@ std::vector<Uncertainty> JobStore::uncertainties(std::optional<std::int64_t> job
   return out;
 }
 
+void JobStore::update_uncertainty(const Uncertainty& u) {
+  std::lock_guard lk(mu_);
+  SQLite::Statement q(*db_, "UPDATE uncertainties SET question = ?, element_ids = ?, evidence = ? WHERE id = ?");
+  q.bind(1, u.question);
+  q.bind(2, u.element_ids.dump());
+  q.bind(3, u.evidence.dump());
+  q.bind(4, u.id);
+  q.exec();
+}
+
 void JobStore::resolve_uncertainty(std::int64_t id, const std::string& status, const std::string& answer) {
   std::lock_guard lk(mu_);
   SQLite::Statement q(*db_, "UPDATE uncertainties SET status = ?, answer = ? WHERE id = ?");

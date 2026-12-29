@@ -33,7 +33,9 @@ constexpr const char* kRules = R"(## Hard rules
    Never stop the whole job because one item is unclear.
 7. All lengths are millimetres. Model Y points up the sheet; the bottom-most horizontal grid line is y = 0
    when grids come from detect_grids (use its model_grids).
-8. Lessons the user has taught you override your own reading when they apply.)";
+8. If a sheet refers to a drawing that list_sheets does not show, name that drawing and ask the user to add it
+   (File > Add drawings). Do not guess what it says.
+9. Lessons the user has taught you override your own reading when they apply.)";
 
 constexpr const char* kToolGuide = R"(## Working with the tools
 - Find things with search_text first (type marks, dimensions, titles), then read the area with

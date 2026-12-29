@@ -93,6 +93,8 @@ class StudioApp {
   void log(std::string msg);
   void start_mcp(const std::wstring& pipe_name);
   void add_drawings(const std::vector<std::filesystem::path>& files);
+  void check_missing_drawings();
+  std::string missing_drawings_said_;  // the last message about them, so it is not repeated
   void detect_grids_async(const std::string& sheet_id);
   void probe_agent_async();
   void export_rvt_async(const std::filesystem::path& rvt);

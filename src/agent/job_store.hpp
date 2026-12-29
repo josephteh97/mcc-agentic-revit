@@ -53,6 +53,7 @@ struct Uncertainty {
   std::string status = "open";  // open | resolved | dismissed
   // question: needs the user's answer. blocker: a precondition the runner checked (e.g. a missing
   // level); it is cleared and its item retried after the user teaches something, and re-asked if it still holds.
+  // missing: drawn but not in the model (measured). drawing: a drawing that is referred to but not loaded.
   std::string kind = "question";
   std::string answer;
   std::string created;
@@ -88,6 +89,7 @@ class JobStore {
   std::int64_t add_uncertainty(Uncertainty u);
   std::vector<Uncertainty> uncertainties(std::optional<std::int64_t> job_id = std::nullopt, const std::string& status = "") const;
   void resolve_uncertainty(std::int64_t id, const std::string& status, const std::string& answer = "");
+  void update_uncertainty(const Uncertainty& u);  // question, element ids and evidence of an existing one
   // Clears the job's open blockers so their items can be retried; returns how many.
   int clear_blockers(std::int64_t job_id, const std::string& note);
 

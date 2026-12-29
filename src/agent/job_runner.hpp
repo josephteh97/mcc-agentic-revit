@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include <nlohmann/json.hpp>
@@ -19,6 +20,7 @@
 #include "agent/memory_store.hpp"
 #include "agent/planner.hpp"
 #include "agent/probe.hpp"
+#include "agent/sheet_check.hpp"
 
 namespace mcc::agent {
 
@@ -87,6 +89,15 @@ class JobRunner {
   std::string element_instructions(const WorkItem& item, std::string* blocker);
   // Text that marks/sizes the item's category on its sheet, placed on the grid (see sheet_digest.hpp).
   std::string sheet_evidence(const WorkItem& item);
+  // The item's sheet against the model, measured. nullopt when the sheet has no usable grid or shows nothing measurable.
+  std::optional<SheetCheck> measured_check(const WorkItem& item);
+  // Places the columns the agent left out where their type is known, and moves those beside their drawn place.
+  void place_left_out_columns(const WorkItem& item, const SheetCheck& check);
+  std::vector<std::string> loaded_drawings();  // sheet ids and drawing numbers
+  void ask_for_missing_drawings();
+  std::string level_above(const std::string& storey);
+  // Closes the open questions of items that `redone` accepts; they are asked again if they still hold.
+  void close_questions(const std::function<bool(const WorkItem&)>& redone, const std::string& note);
 
   void clear_step(const std::string& step_id);
   void close_open_step();
