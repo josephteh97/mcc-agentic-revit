@@ -1,5 +1,7 @@
 #pragma once
 // Look of the application: a clean system font and a neutral dark palette.
+#include <initializer_list>
+
 struct ImFont;
 
 namespace mcc::ui {
@@ -23,6 +25,11 @@ struct BoldText {
   BoldText(const BoldText&) = delete;
   BoldText& operator=(const BoldText&) = delete;
 };
+
+float button_width(const char* label);
+
+// Grey text: the first (longest) version that fits the line. Hovering shows the longest.
+void hint(std::initializer_list<const char*> texts);
 
 // Puts the next button on this line when it fits, else on a new one.
 void flow_line(const char* next_label);

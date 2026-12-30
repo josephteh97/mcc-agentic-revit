@@ -163,6 +163,7 @@ class StudioApp {
   std::uint64_t uploaded_revision_ = ~0ull;
   bool fit_pending_ = true;
   PropertiesState properties_;
+  bool reset_layout_ = false;  // View > Reset window layout
   bool layout_built_ = false;
   std::deque<std::string> log_;
 

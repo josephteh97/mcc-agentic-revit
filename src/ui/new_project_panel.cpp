@@ -66,9 +66,9 @@ void StudioApp::draw_new_project() {
   // 2. name and place
   ImGui::Spacing();
   ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.55f, 1), "2. Project");
-  ImGui::SetNextItemWidth(-140);
+  ImGui::SetNextItemWidth(-px(140));
   ImGui::InputText("Name", np_.name, sizeof np_.name);
-  ImGui::SetNextItemWidth(-140);
+  ImGui::SetNextItemWidth(-px(140));
   ImGui::InputText("Folder", np_.folder, sizeof np_.folder);
   ImGui::SameLine();
   if (ImGui::Button("Choose...")) {
@@ -92,7 +92,7 @@ void StudioApp::draw_new_project() {
   for (const auto& m : choices) {
     if (ImGui::RadioButton(m.c_str(), m == np_.model)) std::snprintf(np_.model, sizeof np_.model, "%s", m.c_str());
   }
-  ImGui::SetNextItemWidth(-140);
+  ImGui::SetNextItemWidth(-px(140));
   ImGui::InputText("Other model", np_.model, sizeof np_.model);
   if (probing_) ImGui::TextDisabled("Checking the model and loading the list...");
   else if (capabilities_ && !capabilities_->online()) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "%s", capabilities_->summary().c_str());

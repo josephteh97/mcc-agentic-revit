@@ -368,15 +368,15 @@ void StudioApp::cancel_pending_edit() {
 
 void StudioApp::draw_attachments_bar() {
   if (composing_.empty()) {
-    ImGui::TextDisabled("Screenshot: Capture view (3D or Drawings), Ctrl+V, or drop a PNG/JPG here.");
-    ImGui::SameLine();
     if (ImGui::SmallButton("Paste image")) {
       paste_image();
       if (composing_.empty()) post_chat("system", "There is no image on the clipboard.");
     }
+    ImGui::SameLine();
+    hint({"Screenshot: Capture view (3D or Drawings), Ctrl+V, or drop a PNG/JPG here.", "Ctrl+V, or drop a PNG/JPG here", "or drop a picture", "(?)"});
     return;
   }
-  const float th = 56;
+  const float th = px(56);
   int remove = -1;
   for (std::size_t i = 0; i < composing_.size(); ++i) {
     auto& c = composing_[i];
@@ -385,12 +385,12 @@ void StudioApp::draw_attachments_bar() {
     ImGui::BeginGroup();
     const float tw = c.a.height ? th * float(c.a.width) / float(c.a.height) : th;
     ImVec2 p0 = ImGui::GetCursorScreenPos();
-    if (c.tex ? ImGui::ImageButton("##thumb", tex_ref(c.tex), ImVec2(std::min(tw, 140.0f), th)) : ImGui::Button("image", ImVec2(th, th))) {
+    if (c.tex ? ImGui::ImageButton("##thumb", tex_ref(c.tex), ImVec2(std::min(tw, px(140)), th)) : ImGui::Button("image", ImVec2(th, th))) {
       marking_ = int(i);
       mark_points_.clear();
     }
     if (c.tex) {
-      const float s = std::min(tw, 140.0f) / float(std::max(c.a.width, 1));
+      const float s = std::min(tw, px(140)) / float(std::max(c.a.width, 1));
       ImVec2 o(p0.x + ImGui::GetStyle().FramePadding.x, p0.y + ImGui::GetStyle().FramePadding.y);
       draw_marks(ImGui::GetWindowDrawList(), c.a.marks, o, s, IM_COL32(255, 60, 60, 255));
     }

@@ -34,15 +34,26 @@ BoldText::~BoldText() {
   if (g_theme.bold) ImGui::PopFont();
 }
 
+float button_width(const char* label) { return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2; }
+
+void hint(std::initializer_list<const char*> texts) {
+  const float room = ImGui::GetContentRegionAvail().x;
+  for (const char* t : texts)
+    if (ImGui::CalcTextSize(t).x <= room) {
+      ImGui::TextDisabled("%s", t);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", *texts.begin());
+      return;
+    }
+}
+
 void flow_line(const char* next_label) {
-  const ImGuiStyle& s = ImGui::GetStyle();
-  const float w = ImGui::CalcTextSize(next_label, nullptr, true).x + s.FramePadding.x * 2 + s.ItemSpacing.x;
+  const float w = button_width(next_label) + ImGui::GetStyle().ItemSpacing.x;
   if (ImGui::GetItemRectMax().x + w < ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
 }
 
 void apply_theme(float scale) {
   g_theme.scale = scale;
-  const float size = 16.0f * scale;
+  const float size = 14.0f * scale;
   g_theme.text = load({"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"}, size);
   g_theme.bold = load({"C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"}, size);
   if (!g_theme.text) ImGui::GetIO().Fonts->AddFontDefault();

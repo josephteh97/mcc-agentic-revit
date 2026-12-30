@@ -458,7 +458,7 @@ void StudioApp::draw_context_meter(int used, const char* what) {
   const int window = context_window();
   const int limit = compact_threshold();
   auto k = [](int n) { return n < 1000 ? std::to_string(n) : std::format("{:.1f}k", n / 1000.0); };
-  std::string label = used <= 0      ? std::format("{}: shown after the next reply", what)
+  std::string label = used <= 0      ? std::format("{}: after the next reply", what)
                       : window <= 0 ? std::format("{}: {} tokens", what, k(used))
                                     : std::format("{}: {} / {} ({:.0f}%)", what, k(used), k(window), 100.0 * used / window);
   const float part = window > 0 ? std::clamp(float(used) / float(window), 0.0f, 1.0f) : 0.0f;
@@ -466,7 +466,7 @@ void StudioApp::draw_context_meter(int used, const char* what) {
                      : limit > 0 && used >= limit * 0.8 ? ImVec4(0.7f, 0.5f, 0.15f, 1)
                                                         : ImVec4(0.2f, 0.5f, 0.3f, 1);
   ImGui::PushStyleColor(ImGuiCol_PlotHistogram, col);
-  ImGui::ProgressBar(part, ImVec2(std::max(120.0f, ImGui::GetContentRegionAvail().x - 80), 0), label.c_str());
+  ImGui::ProgressBar(part, ImVec2(std::max(px(60), ImGui::GetContentRegionAvail().x - button_width("Compact") - ImGui::GetStyle().ItemSpacing.x), 0), label.c_str());
   ImGui::PopStyleColor();
   if (ImGui::IsItemHovered() && limit > 0)
     ImGui::SetTooltip("Older messages are summarised automatically from %s tokens on.", k(limit).c_str());
@@ -493,7 +493,6 @@ void StudioApp::draw_chat() {
     ImGui::End();
     return;
   }
-  ImGui::TextDisabled("Model: %s", vlm_cfg_.model.c_str());
   if (probing_) {
     ImGui::TextColored(ImVec4(0.9f, 0.8f, 0.3f, 1), "Checking the model (text, image, tool calling)...");
   } else if (capabilities_) {
@@ -502,10 +501,12 @@ void StudioApp::draw_chat() {
     ImGui::PushStyleColor(ImGuiCol_Text, col);
     ImGui::TextWrapped("%s", c.summary().c_str());
     ImGui::PopStyleColor();
+  } else {
+    ImGui::TextWrapped("Model: %s", vlm_cfg_.model.c_str());
   }
   ImGui::BeginDisabled(probing_ || agent_busy_);
   if (ImGui::SmallButton("Re-check model")) probe_agent_async();
-  ImGui::SameLine();
+  flow_line("New conversation");
   if (ImGui::SmallButton("New conversation")) {
     qa_history_.clear();
     chat_context_ = 0;
@@ -527,8 +528,8 @@ void StudioApp::draw_chat() {
   ImGui::Separator();
 
   const float input_h = ImGui::GetTextLineHeightWithSpacing() * 3.5f;
-  const float bar_h = composing_.empty() ? ImGui::GetFrameHeightWithSpacing() : 56 + ImGui::GetFrameHeightWithSpacing() + 12;
-  ImGui::BeginChild("##chatlog", ImVec2(0, -(input_h + bar_h)), ImGuiChildFlags_None);
+  const float bar_h = composing_.empty() ? ImGui::GetFrameHeightWithSpacing() : px(56) + ImGui::GetFrameHeightWithSpacing() + px(12);
+  ImGui::BeginChild("##chatlog", ImVec2(0, std::max(px(60), ImGui::GetContentRegionAvail().y - input_h - bar_h)), ImGuiChildFlags_None);
   for (std::size_t i = 0; i < chat_.size(); ++i) {
     const auto& m = chat_[i];
     if (m.role == "tool") {
@@ -620,11 +621,12 @@ void StudioApp::draw_chat() {
   ImGui::EndChild();
 
   draw_attachments_bar();
-  bool send = ImGui::InputTextMultiline("##ask", chat_input_, sizeof chat_input_, ImVec2(-70, input_h - 8),
+  const float send_w = px(56);
+  bool send = ImGui::InputTextMultiline("##ask", chat_input_, sizeof chat_input_, ImVec2(-(send_w + ImGui::GetStyle().ItemSpacing.x), input_h - 8),
                                         ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine);
   if (ImGui::IsItemActive() && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) paste_image();
   ImGui::SameLine();
-  send = ImGui::Button("Send", ImVec2(px(60), input_h - 8)) || send;
+  send = ImGui::Button("Send", ImVec2(send_w, input_h - 8)) || send;
   if (send) {
     std::string text = chat_input_;
     chat_input_[0] = 0;
@@ -784,7 +786,7 @@ void StudioApp::draw_uncertainties() {
     }
     ImGui::EndDisabled();
     if (answering_id_ == u.id) {
-      ImGui::SetNextItemWidth(-70);
+      ImGui::SetNextItemWidth(-px(70));
       bool go = ImGui::InputTextWithHint("##answer", "your answer...", answer_buf_, sizeof answer_buf_, ImGuiInputTextFlags_EnterReturnsTrue);
       ImGui::SameLine();
       go = ImGui::Button("Send") || go;

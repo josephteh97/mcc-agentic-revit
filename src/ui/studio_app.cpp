@@ -2,6 +2,7 @@
 #include "agent/missing_drawings.hpp"
 #include "ui/theme.hpp"
 
+#include <utility>
 #include <glad/glad.h>
 // glad must precede GLFW
 #include <GLFW/glfw3.h>
@@ -699,7 +700,7 @@ void StudioApp::frame() {
   ImGuiID dock = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
   if (!layout_built_) {
     layout_built_ = true;
-    if (!ImGui::DockBuilderGetNode(dock) || ImGui::DockBuilderGetNode(dock)->IsLeafNode()) {
+    if (std::exchange(reset_layout_, false) || !ImGui::DockBuilderGetNode(dock) || ImGui::DockBuilderGetNode(dock)->IsLeafNode()) {
       ImGui::DockBuilderRemoveNode(dock);
       ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
       ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->WorkSize);
@@ -862,6 +863,8 @@ void StudioApp::draw_menu() {
     if (ImGui::MenuItem("Fit to model", "F")) fit_pending_ = true;
     ImGui::MenuItem("Plan view", nullptr, &camera_.plan);
     ImGui::MenuItem("Show grids", nullptr, &render_opts_.show_grids);
+    ImGui::Separator();
+    if (ImGui::MenuItem("Reset window layout")) reset_layout_ = true, layout_built_ = false;  // rebuilt at the next frame
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("Demo")) {
@@ -914,7 +917,8 @@ void StudioApp::draw_viewport() {
   if (ImGui::Button("Capture view")) capture_3d_wanted_ = true;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach this view to the chat message; mark elements on it, then say what to change");
   ImGui::SameLine();
-  ImGui::TextDisabled("orange = Unverified, purple = Assumed, pink = is this what you meant?   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select, Ctrl+click select more, Del delete");
+  hint({"orange = Unverified, purple = Assumed, pink = is this what you meant?   |   left-drag orbit, right/middle-drag pan, wheel zoom, click select, Ctrl+click select more, Del delete",
+        "orange = Unverified, purple = Assumed", "(?)"});
 
   ImVec2 avail = ImGui::GetContentRegionAvail();
   int w = std::max(int(avail.x), 1), h = std::max(int(avail.y), 1);

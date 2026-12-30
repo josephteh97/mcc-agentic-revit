@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 
 #include "core/named_view.hpp"
+#include "ui/theme.hpp"
 
 namespace mcc::ui {
 
@@ -36,8 +37,8 @@ ImVec2 g_press_pos{0, 0};
 
 ViewCubeResult draw_view_cube(const OrbitCamera& cam, ImVec2 vp_min, ImVec2 vp_size) {
   ViewCubeResult out;
-  if (vp_size.x < 200 || vp_size.y < 200) return out;
-  const float s = 32.0f;  // half the cube's size in pixels
+  if (vp_size.x < px(200) || vp_size.y < px(200)) return out;
+  const float s = px(32);  // half the cube's size in pixels
   const ImVec2 c(vp_min.x + vp_size.x - 2.4f * s, vp_min.y + 2.6f * s);
   const glm::mat3 r(cam.view());  // world -> view rotation
   auto proj = [&](glm::vec3 p) {
@@ -49,6 +50,11 @@ ViewCubeResult draw_view_cube(const OrbitCamera& cam, ImVec2 vp_min, ImVec2 vp_s
     return ImVec2(v.x * s, -v.y * s);
   };
   ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImFont* font = ImGui::GetFont();
+  auto text = [&](ImVec2 at, float size, ImU32 colour, const char* t) {  // centred
+    const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0, t);
+    dl->AddText(font, size, ImVec2(at.x - ts.x / 2, at.y - ts.y / 2), colour, t);
+  };
   ImGuiIO& io = ImGui::GetIO();
   const ImVec2 m = io.MousePos;
 
@@ -66,8 +72,7 @@ ViewCubeResult draw_view_cube(const OrbitCamera& cam, ImVec2 vp_min, ImVec2 vp_s
       const char* t;
     } dirs[4] = {{{0, 1.95f, -1.05f}, "N"}, {{1.95f, 0, -1.05f}, "E"}, {{0, -1.95f, -1.05f}, "S"}, {{-1.95f, 0, -1.05f}, "W"}};
     for (const auto& d : dirs) {
-      ImVec2 p = proj(d.p), ts = ImGui::CalcTextSize(d.t);
-      dl->AddText(ImVec2(p.x - ts.x / 2, p.y - ts.y / 2), d.t[0] == 'N' ? IM_COL32(255, 110, 110, 255) : IM_COL32(200, 205, 215, 220), d.t);
+      text(proj(d.p), px(11), d.t[0] == 'N' ? IM_COL32(255, 110, 110, 255) : IM_COL32(200, 205, 215, 220), d.t);
     }
   }
 
@@ -104,8 +109,11 @@ ViewCubeResult draw_view_cube(const OrbitCamera& cam, ImVec2 vp_min, ImVec2 vp_s
     }
     dl->AddQuad(corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1), IM_COL32(70, 72, 80, 255), 1.5f);
     if (facing > 0.3f) {
-      ImVec2 p = proj(face.n), ts = ImGui::CalcTextSize(face.label);
-      dl->AddText(ImVec2(p.x - ts.x / 2, p.y - ts.y / 2), IM_COL32(35, 38, 45, 255), face.label);
+      // Small, and smaller still on a face seen from the side, so the word stays inside its face.
+      const float room = 1.5f * std::max(std::abs(proj_vec(face.a).x), std::abs(proj_vec(face.b).x));
+      const float full = font->CalcTextSizeA(px(11), FLT_MAX, 0, face.label).x;
+      const float size = px(11) * std::min(1.0f, room / full);
+      if (size >= px(6)) text(proj(face.n), size, IM_COL32(35, 38, 45, 255), face.label);
     }
   }
 
