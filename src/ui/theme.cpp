@@ -44,6 +44,7 @@ void hint(std::initializer_list<const char*> texts) {
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", *texts.begin());
       return;
     }
+  ImGui::NewLine();  // no room for any: end the line, or the next item lands on it
 }
 
 void flow_line(const char* next_label) {

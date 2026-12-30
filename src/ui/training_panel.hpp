@@ -19,6 +19,7 @@ struct TrainingState {
   std::string label;                         // the class picked for it
   char note[400] = "";
   std::optional<agent::VisualGuess> answer;  // the agent's guess about `box`
+  bool correcting = false;                   // `answer` was wrong: it stays while a better box is drawn
   struct Found {
     agent::VisualGuess guess;
     std::string sheet;

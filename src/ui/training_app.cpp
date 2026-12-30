@@ -50,6 +50,7 @@ void StudioApp::draw_training() {
                                                                  : "";
   act.ask = [this](const std::string& picture) {
     training_.answer.reset();
+    training_.correcting = false;
     train_async("The agent is looking at it...", [this, picture, asked = training_.box](const agent::VlmClient& client) -> std::function<void()> {
       const auto guess = agent::identify(client, visual_->classes(), agent::example_sheet(*visual_), picture);
       return [this, guess, asked] {

@@ -2,7 +2,6 @@
 #include "agent/missing_drawings.hpp"
 #include "ui/theme.hpp"
 
-#include <utility>
 #include <glad/glad.h>
 // glad must precede GLFW
 #include <GLFW/glfw3.h>
@@ -16,6 +15,7 @@
 
 #include <format>
 #include <set>
+#include <utility>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <nlohmann/json.hpp>
@@ -909,11 +909,11 @@ void StudioApp::draw_viewport() {
   ImGui::Checkbox("Plan", &camera_.plan);
   ImGui::SameLine();
   if (ImGui::Button("Fit")) fit_pending_ = true;
-  ImGui::SameLine();
+  flow_line("Elements...");
   draw_category_menu();
-  ImGui::SameLine();
+  flow_line("Delete");
   delete_button("##view");
-  ImGui::SameLine();
+  flow_line("Capture view");
   if (ImGui::Button("Capture view")) capture_3d_wanted_ = true;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach this view to the chat message; mark elements on it, then say what to change");
   ImGui::SameLine();

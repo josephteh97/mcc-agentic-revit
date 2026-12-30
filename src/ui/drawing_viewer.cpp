@@ -142,7 +142,9 @@ void DrawingViewer::canvas(mcp::DrawingContext& ctx, const std::function<void(co
   }
   if (selecting_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
     selecting_ = false;
-    drawing::Rect r{std::min(sel_x0_, mouse_x), std::min(sel_y0_, mouse_y), std::max(sel_x0_, mouse_x), std::max(sel_y0_, mouse_y)};
+    // Only what is on the sheet: the drag may end beside it.
+    drawing::Rect r{std::max(0.0, std::min(sel_x0_, mouse_x)), std::max(0.0, std::min(sel_y0_, mouse_y)), std::min(s.width_pt, std::max(sel_x0_, mouse_x)),
+                    std::min(s.height_pt, std::max(sel_y0_, mouse_y))};
     if ((r[2] - r[0]) * zoom_ > 4 && (r[3] - r[1]) * zoom_ > 4) {  // on screen: a wall at 1:400 is under 2 pt thick
       highlight_ = r;
       on_region(sheet_, r);

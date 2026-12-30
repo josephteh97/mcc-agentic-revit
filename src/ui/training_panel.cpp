@@ -73,6 +73,7 @@ void save(mcp::DrawingContext& drawings, agent::VisualStore& store, TrainingStat
 void clear_box(TrainingState& st) {
   st.box.reset();
   st.answer.reset();
+  st.correcting = false;
   st.label.clear();
   st.note[0] = 0;
 }
@@ -94,7 +95,9 @@ void draw_teach(mcp::DrawingContext& drawings, agent::VisualStore& store, Traini
   ImGui::EndDisabled();
   if (!act.locked.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", act.locked.c_str());
 
-  if (st.answer) {
+  if (st.correcting && st.answer) {
+    ImGui::TextWrapped("Agent said %s. Pick the right name:", st.answer->label.c_str());
+  } else if (st.answer) {
     const auto& a = *st.answer;
     ImGui::TextWrapped("Agent: %s", a.label.empty() ? "I do not know." : std::format("I think it is a {} ({:.0f}% sure).", a.label, a.confidence * 100).c_str());
     if (!a.why.empty()) dim_text(a.why);
@@ -173,6 +176,7 @@ void draw_find(mcp::DrawingContext& drawings, agent::VisualStore& store, Trainin
       st.sheet = f.sheet;
       st.box = f.guess.bbox;
       st.answer = f.guess;
+      st.correcting = true;
       st.viewer.show(f.sheet, f.guess.bbox);
       say(st, "Pick the right name above and save. Drag a new box if this one does not fit.");
     }
@@ -315,9 +319,12 @@ void draw_training_panel(mcp::DrawingContext& drawings, agent::VisualStore& stor
     if (st.box && st.sheet == sheet) o.overlays.push_back({*st.box, st.label.empty() ? IM_COL32(255, 60, 60, 255) : colour_of(st, st.label), st.label.empty() ? "?" : st.label, true});
     st.viewer.clear_highlight();
     st.viewer.canvas(drawings, [&](const std::string& s, const drawing::Rect& r) {
+      const auto wrong = st.correcting ? st.answer : std::nullopt;
       clear_box(st);
       st.sheet = s;
       st.box = r;
+      st.answer = wrong;
+      st.correcting = wrong.has_value();
       st.message.clear();
     }, o);
   }

@@ -29,6 +29,7 @@ struct BoldText {
 float button_width(const char* label);
 
 // Grey text: the first (longest) version that fits the line. Hovering shows the longest.
+// Follows ImGui::SameLine().
 void hint(std::initializer_list<const char*> texts);
 
 // Puts the next button on this line when it fits, else on a new one.
