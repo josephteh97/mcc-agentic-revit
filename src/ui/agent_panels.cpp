@@ -12,6 +12,7 @@
 
 #include "agent/agent_loop.hpp"
 #include "agent/context.hpp"
+#include "agent/grid_request.hpp"
 #include "agent/job_runner.hpp"
 #include "agent/missing_drawings.hpp"
 #include "agent/questions.hpp"
@@ -19,6 +20,7 @@
 #include "agent/prompts.hpp"
 #include "core/utf8.hpp"
 #include "ui/studio_app.hpp"
+#include "ui/texture.hpp"
 #include "ui/theme.hpp"
 
 namespace mcc::ui {
@@ -132,7 +134,39 @@ void StudioApp::post_chat_async(const std::string& role, const std::string& text
   }
 }
 
+// "delete grid line RDG": a card to confirm, with or without a screenshot attached (grid lines are not in its element ids).
+bool StudioApp::ask_to_delete_grids(const std::string& text) {
+  const agent::GridDeleteRequest r = agent::grid_delete_request(doc_, text, selection());
+  if (!r.asked) return false;
+  post_chat("you", text);
+  for (auto& c : composing_) free_texture(c.tex);
+  composing_.clear();
+  marking_ = -1;
+  if (agent_busy_) {
+    post_chat("system", "The agent is working: press Pause in the Progress panel, then ask again.");
+    return true;
+  }
+  if (!r.unknown.empty() || r.ids.empty()) {
+    std::string names;
+    for (const auto& u : r.unknown) names += (names.empty() ? "" : ", ") + u;
+    post_chat("agent", names.empty() ? "There is no such grid line in the model, or none is selected." : "There is no grid line called " + names + ". Nothing was deleted.");
+    return true;
+  }
+  agent::EditProposal p;
+  p.user_text = text;
+  p.elements = r.ids;
+  p.source = "rule";
+  p.summary = std::format("Delete {} grid line{}. Columns, beams, walls and slabs stay.", r.ids.size(), r.ids.size() == 1 ? "" : "s");
+  for (const auto id : r.ids) p.ops.push_back({"delete", id, json(), json(), "grid line " + std::get<model::Grid>(doc_.find(id)->data).label});
+  select(r.ids);  // shown in the 3D view while the user decides
+  pending_edit_ = p;
+  pending_edit_attachment_ = 0;
+  post_chat("edit", p.render());
+  return true;
+}
+
 void StudioApp::send_chat(const std::string& text) {
+  if (ask_to_delete_grids(text)) return;
   if (!composing_.empty()) {  // a screenshot is attached: the screenshot-guided edit path
     send_screenshot_message(text);
     return;

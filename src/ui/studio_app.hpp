@@ -104,6 +104,7 @@ class StudioApp {
   // agent work (agent_panels.cpp)
   void open_job_store();
   void start_build(bool resume);
+  bool ask_to_delete_grids(const std::string& text);
   void send_chat(const std::string& text);
   void post_chat(const std::string& role, const std::string& text);  // UI thread
   void post_chat_async(const std::string& role, const std::string& text);  // worker threads

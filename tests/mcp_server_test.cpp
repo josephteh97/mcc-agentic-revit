@@ -310,4 +310,15 @@ TEST(GridScope, OnlyTheGridItemSetsGridLinesDuringABuild) {
   EXPECT_FALSE(server.call_tool("create_grids", grid)["isError"]);
   scope.clear();  // asked for in chat
   EXPECT_FALSE(server.call_tool("create_grids", grid)["isError"]);
+  // delete_grids: an unknown label deletes nothing; one undo brings the line back
+  const std::size_t before = doc.size();  // every line called "1"
+  EXPECT_TRUE(server.call_tool("delete_grids", {{"labels", {"1", "9"}}})["isError"]);
+  EXPECT_EQ(doc.size(), before);
+  scope = "L1:Column:S1";
+  EXPECT_TRUE(server.call_tool("delete_grids", {{"labels", {"1"}}})["isError"]);
+  scope.clear();
+  EXPECT_EQ(server.call_tool("delete_grids", {{"labels", {"1"}}})["structuredContent"]["deleted"], before);
+  EXPECT_EQ(doc.size(), 0u);
+  doc.undo();
+  EXPECT_EQ(doc.size(), before);
 }

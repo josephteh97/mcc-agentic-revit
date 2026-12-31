@@ -13,6 +13,7 @@
 #include "agent/job_runner.hpp"
 #include "agent/job_store.hpp"
 #include "agent/job_tools.hpp"
+#include "agent/grid_request.hpp"
 #include "agent/missing_drawings.hpp"
 #include "agent/planner.hpp"
 #include "agent/questions.hpp"
@@ -1185,4 +1186,33 @@ TEST(JobRunner, TheAgentReadsTheGridWhenTheDetectorRefuses) {
     for (const auto* e : rig.doc.elements(model::Category::Grid))
       if (const auto& g = std::get<model::Grid>(e->data); g.label == "RDD") EXPECT_GT(g.end.x, 18000);
   }
+}
+
+TEST(GridRequest, ReadsWhichLinesToDelete) {
+  model::Document d;
+  d.begin_step("g");
+  std::map<std::string, model::ElementId> id;
+  for (int i = 0; i < 5; ++i) {
+    const std::string v = "RD" + std::to_string(i + 1), h = std::string("RD") + char('D' + i);
+    id[v] = d.upsert(v, model::Grid{v, {i * 9000.0, 0}, {i * 9000.0, 30000}});
+    id[h] = d.upsert(h, model::Grid{h, {0, 30000 - i * 6000.0}, {40000, 30000 - i * 6000.0}});
+  }
+  id["A"] = d.upsert("A", model::Grid{"A", {90000, 0}, {90000, 30000}});
+  d.commit_step();
+  auto ask = [&](const char* text, std::vector<model::ElementId> selected = {}) { return grid_delete_request(d, text, selected); };
+  using Ids = std::vector<model::ElementId>;
+  EXPECT_EQ(ask("delete grid line RDG").ids, Ids{id["RDG"]});
+  EXPECT_EQ(ask("Please remove gridlines rd2, RD4 and A.").ids, (Ids{id["RD2"], id["RD4"], id["A"]}));
+  EXPECT_EQ(ask("delete grid lines RDD to RDF").ids.size(), 3u);
+  EXPECT_EQ(ask("delete RD2-RD5 grid lines").ids.size(), 4u);
+  EXPECT_EQ(ask("delete all grid lines").ids.size(), 11u);
+  EXPECT_EQ(ask("delete these grid lines", {id["RD1"]}).ids, Ids{id["RD1"]});
+  d.begin_step("again");
+  d.upsert("RDH2", model::Grid{"RDH", {0, 100}, {40000, 100}});
+  d.commit_step();
+  EXPECT_EQ(ask("delete grid line RDH").ids.size(), 2u);  // two lines with one name
+  EXPECT_EQ(ask("delete grid line RDZ").unknown, std::vector<std::string>{"RDZ"});
+  for (const char* other : {"delete the columns on grid RDG", "why did you delete grid line RDG", "don't delete grid line RDG", "how to delete grid lines", "delete these",
+                            "delete grid lines", "delete grid RDG columns", "delete a grid line"})
+    EXPECT_FALSE(ask(other).asked) << other;
 }

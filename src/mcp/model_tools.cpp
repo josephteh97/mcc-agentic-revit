@@ -336,6 +336,33 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                      return ToolOutput{{{"extended", done.size()}}};
                    }});
 
+  server.add_tool({"delete_grids", "Delete grid lines by label (case-sensitive). Columns, beams, walls and slabs stay where they are. An unknown label deletes nothing.",
+                   {{"type", "object"},
+                    {"properties", {{"step_id", str()}, {"labels", {{"type", "array"}, {"items", str()}, {"minItems", 1}}}}},
+                    {"required", {"labels"}},
+                    {"additionalProperties", false}},
+                   [d, hooks, changed](const json& a) {
+                     plan_grid_only(*hooks);
+                     std::map<std::string, std::vector<const Element*>> by_label;
+                     for (const Element* e : d->elements(Category::Grid)) by_label[std::get<Grid>(e->data).label].push_back(e);
+                     const bool in_build = hooks->edit_scope && !hooks->edit_scope().empty();
+                     std::set<ElementId> ids;
+                     std::string unknown;
+                     for (const auto& label : a["labels"].get<std::set<std::string>>()) {
+                       if (!by_label.contains(label)) unknown += (unknown.empty() ? "" : ", ") + label;
+                       for (const Element* e : by_label[label]) {
+                         if (in_build && said_by_user(e->provenance)) throw ToolError(std::format("the user set grid line '{}': it stays", label));
+                         ids.insert(e->id);
+                       }
+                     }
+                     if (!unknown.empty()) throw ToolError("no grid line is called " + unknown + "; nothing was deleted");
+                     StepScope step(*d, a);
+                     for (const ElementId id : ids) d->remove(id);
+                     step.commit();
+                     changed();
+                     return ToolOutput{{{"deleted", ids.size()}}};
+                   }});
+
   json profile_schema = {{"type", "object"},
                          {"properties",
                           {{"kind", {{"type", "string"}, {"enum", {"rectangle", "circle", "thickness"}}}},

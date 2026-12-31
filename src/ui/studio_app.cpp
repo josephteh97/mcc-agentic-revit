@@ -949,20 +949,40 @@ void StudioApp::draw_viewport() {
                ImVec2(0, 1), ImVec2(1, 0));
   const bool image_hovered = ImGui::IsItemHovered();
 
-  // grid labels
+  // grid labels; a click on a bubble, or on a line with no element in front, selects the grid line
+  std::optional<model::ElementId> bubble_under_mouse, line_under_mouse;
   if (render_opts_.show_grids) {
     glm::mat4 vp = camera_.projection(float(w) / float(h)) * camera_.view();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    for (const auto& g : renderer_.scene().grids)
-      for (const auto& p : {g.a, g.b}) {
-        glm::vec4 c = vp * glm::vec4(p.x, p.y, p.z, 1);
-        if (c.w <= 0) continue;
-        float sx = origin.x + (c.x / c.w * 0.5f + 0.5f) * w, sy = origin.y + (1 - (c.y / c.w * 0.5f + 0.5f)) * h;
-        dl->AddCircleFilled(ImVec2(sx, sy), 11, IM_COL32(40, 40, 45, 220));
-        dl->AddCircle(ImVec2(sx, sy), 11, IM_COL32(240, 90, 90, 255));
-        ImVec2 ts = ImGui::CalcTextSize(g.label.c_str());
-        dl->AddText(ImVec2(sx - ts.x / 2, sy - ts.y / 2), IM_COL32(255, 255, 255, 255), g.label.c_str());
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const float radius = px(11);
+    float nearest = px(5);
+    auto on_screen = [&](const auto& p) -> std::optional<ImVec2> {
+      const glm::vec4 c = vp * glm::vec4(p.x, p.y, p.z, 1);
+      if (c.w <= 0) return std::nullopt;
+      return ImVec2(origin.x + (c.x / c.w * 0.5f + 0.5f) * w, origin.y + (1 - (c.y / c.w * 0.5f + 0.5f)) * h);
+    };
+    dl->PushClipRect(origin, ImVec2(origin.x + w, origin.y + h), true);
+    for (const auto& g : renderer_.scene().grids) {
+      const bool chosen = g.id == render_opts_.selected || render_opts_.also_selected.contains(g.id);
+      const ImU32 colour = chosen ? IM_COL32(50, 215, 255, 255) : IM_COL32(240, 90, 90, 255);
+      const auto a = on_screen(g.a), b = on_screen(g.b);
+      if (a && b) {
+        if (chosen) dl->AddLine(*a, *b, colour, px(2));
+        const float dx = b->x - a->x, dy = b->y - a->y, len2 = dx * dx + dy * dy;
+        const float t = len2 > 0 ? std::clamp(((mouse.x - a->x) * dx + (mouse.y - a->y) * dy) / len2, 0.0f, 1.0f) : 0.0f;
+        if (const float d = std::hypot(mouse.x - a->x - t * dx, mouse.y - a->y - t * dy); d < nearest) nearest = d, line_under_mouse = g.id;
       }
+      for (const auto& p : {a, b}) {
+        if (!p) continue;
+        dl->AddCircleFilled(*p, radius, IM_COL32(40, 40, 45, 220));
+        dl->AddCircle(*p, radius, colour);
+        const ImVec2 ts = ImGui::CalcTextSize(g.label.c_str());
+        dl->AddText(ImVec2(p->x - ts.x / 2, p->y - ts.y / 2), IM_COL32(255, 255, 255, 255), g.label.c_str());
+        if (std::hypot(mouse.x - p->x, mouse.y - p->y) <= radius) bubble_under_mouse = g.id;
+      }
+    }
+    dl->PopClipRect();
   }
 
   // view cube (top-right): click a face/edge/corner to turn the model, drag to orbit, Home
@@ -988,7 +1008,8 @@ void StudioApp::draw_viewport() {
     if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0).x == 0 &&
         ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0).y == 0) {
       float nx = (io.MousePos.x - origin.x) / w * 2 - 1, ny = 1 - (io.MousePos.y - origin.y) / h * 2;
-      auto hit = renderer_.pick(camera_.ray(nx, ny, float(w) / float(h)), render_opts_);
+      auto hit = bubble_under_mouse ? bubble_under_mouse : renderer_.pick(camera_.ray(nx, ny, float(w) / float(h)), render_opts_);
+      if (!hit) hit = line_under_mouse;
       if (!io.KeyCtrl) select(hit ? std::vector{*hit} : std::vector<model::ElementId>{});
       else if (hit) toggle_selected(*hit);
     }

@@ -342,7 +342,7 @@ void StudioApp::apply_pending_edit() {
   const std::int64_t att = pending_edit_attachment_;
   std::optional<agent::TeachingProposal> lesson = agent::lesson_from_edit(doc_, p);  // reads the old state
   try {
-    agent::ApplyResult r = agent::apply_edit(*mcp_, doc_, p, std::format("edit-{}", att), att);
+    agent::ApplyResult r = agent::apply_edit(*mcp_, doc_, p, att ? std::format("edit-{}", att) : std::string("edit-chat"), att);
     dirty_ = true;
     render_opts_.highlighted.clear();
     post_chat("agent", r.text());

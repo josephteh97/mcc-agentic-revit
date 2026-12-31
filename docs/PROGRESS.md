@@ -310,6 +310,11 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
 - Grid the detector refuses (2026-12-31): the grid item lets the agent read it from the plan, lengthens every line across the whole grid
   (`model/grid_ops`, tool `extend_grids`) and asks the user to check it. Edit > Extend grid lines to the full grid does the same by hand.
 
+### Delete grid lines (2026-12-31)
+- MCP tool `delete_grids {labels}`: an unknown label deletes nothing; during a build only the grid item may use it, and lines the user set stay. One undo step. Other elements do not move.
+- Chat: "delete grid line RDG", "delete grid lines RDD to RDM", "delete all grid lines", "delete these grid lines" show a card; nothing goes before Apply. Read without the model (`agent/grid_request`).
+- 3D view: a click on a grid bubble, or on a line with no element in front, selects it (blue); then Delete as for any element.
+
 ### Memory retrieval (light RAG, 2026-12-09)
 
 - `MemoryStore::search` ranks everything taught in scope (lessons, dictionary, teaching summaries): IDF-weighted
