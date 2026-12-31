@@ -28,6 +28,7 @@
 #include "core/utf8.hpp"
 #include "export/ifc_export.hpp"
 #include "mcp/drawing_tools.hpp"
+#include "model/grid_ops.hpp"
 #include "mcp/model_tools.hpp"
 #include "model/demo.hpp"
 #include "model/geometry.hpp"
@@ -857,6 +858,9 @@ void StudioApp::draw_menu() {
     if (ImGui::MenuItem("Undo step", "Ctrl+Z", false, !agent_busy_ && doc_.can_undo())) guarded(undo);
     if (ImGui::MenuItem("Redo step", "Ctrl+Y", false, !agent_busy_ && doc_.can_redo())) guarded(redo);
     if (ImGui::MenuItem("Delete selected", "Del", false, render_opts_.selected && !agent_busy_)) delete_selected();
+    ImGui::Separator();
+    if (ImGui::MenuItem("Extend grid lines to the full grid", nullptr, false, !agent_busy_)) extend_grid_lines();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each line then crosses all the others. With grid lines selected, only those.");
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("View")) {
@@ -1084,6 +1088,22 @@ void StudioApp::delete_selected() {
     if (!r.errors.empty()) post_chat("system", std::format("{} element(s) could not be deleted: {}", r.errors.size(), r.errors.front()));
   } catch (const std::exception& ex) {
     post_chat("system", std::string("Could not delete: ") + ex.what());
+  }
+}
+
+void StudioApp::extend_grid_lines() {
+  std::vector<model::ElementId> ids;
+  for (const auto id : selection())
+    if (const auto* e = doc_.find(id); e && e->category() == Category::Grid) ids.push_back(id);
+  try {
+    doc_.begin_step("extend-grids");
+    const auto done = model::extend_grids(doc_, ids);
+    doc_.commit_step();
+    if (!done.empty()) dirty_ = true;
+    log(done.empty() ? "Every grid line already crosses the whole grid" : std::format("Extended {} grid line(s). Ctrl+Z takes it back.", done.size()));
+  } catch (const std::exception& ex) {
+    if (doc_.in_step()) doc_.rollback_step();
+    post_chat("system", std::string("Could not extend the grid lines: ") + ex.what());
   }
 }
 

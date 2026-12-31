@@ -140,7 +140,8 @@ class StudioApp {
   void toggle_selected(model::ElementId id);              // Ctrl+click
   std::vector<model::ElementId> selection() const;
   void delete_button(const char* id);                     // disabled while the agent works
-  void delete_selected();                                 // one undoable step
+  void delete_selected();
+  void extend_grid_lines();                                 // one undoable step
   void draw_placeholder(const char* title, const char* text);
   void draw_log();
 

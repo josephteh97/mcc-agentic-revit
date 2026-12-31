@@ -273,7 +273,7 @@ JobRunner::ItemOutcome JobRunner::execute(const WorkItem& item, const std::atomi
       if (w.kind == "check" && w.storey == item.storey && w.category == item.category && w.status != item_status::kPending)
         store_.set_item_status(w.id, item_status::kPending, w.result);
   }
-  if (item.kind == "grids") return run_grids(item);
+  if (item.kind == "grids") return run_grids(item, pause);
   if (item.kind == "check") return run_check(item);
   if (!client_ || !caps_.online()) {
     ask(item, std::format("'{}' needs the model, which is offline ({}).", item.title, caps_.summary()), json::array(), "", "blocker");
@@ -381,24 +381,59 @@ JobRunner::ItemOutcome JobRunner::execute(const WorkItem& item, const std::atomi
   return run_agent_item(item, instr, pause);
 }
 
-JobRunner::ItemOutcome JobRunner::run_grids(const WorkItem& item) {
+JobRunner::ItemOutcome JobRunner::read_grids(const WorkItem& item, const std::string& why, const std::string& question, const std::atomic<bool>& pause) {
+  auto give_up = [&](const std::string& summary) {
+    ask(item, question);
+    return ItemOutcome{item_status::kUncertain, {{"summary", summary}}};
+  };
+  if (!client_ || !caps_.online() || !caps_.vision_ok) return give_up(why);
+  log("    grid-detector: " + why + "; the agent reads the grid from the plan");
+  ItemOutcome out = run_agent_item(item,
+                                   std::format("Work item '{}': {}.\n\n"
+                                               "The grid detector could not read plan sheet {} ({}). Read the structural grid from that plan yourself and nothing else.\n"
+                                               "- Look at the whole sheet with render_sheet, then at its edges with crop_region: grid lines end in labelled bubbles. Keep the labels "
+                                               "exactly as written (e.g. 'RD7'). The sheet may lie on its side: read the text direction first.\n"
+                                               "- Take the bay sizes from the figured dimensions between the bubbles (search_text and read_text help). A long figure can cover "
+                                               "several bays: do not give it to one bay. If a bay is not figured, compare it with its neighbours and use confidence 0.3.\n"
+                                               "- Every line runs the whole length of the grid, across all lines of the other direction, not only where columns stand.\n"
+                                               "- Call create_grids with step_id \"{}\" for all lines of both directions, in mm from one common origin, with evidence.\n"
+                                               "- Use this plan only, no section or elevation. If you cannot read a grid, reply exactly: NONE: <why>.\n"
+                                               "When done, reply with a one-line summary.",
+                                               item.key, item.title, item.sheet_id, why, item.key),
+                                   pause);
+  if (out.status == item_status::kPending) return out;
+  json lines = tool("query_elements", {{"category", "Grid"}, {"limit", 400}}).value("structuredContent", json::object()).value("elements", json::array());
+  if (lines.empty()) return give_up(why + "; the agent could not read the grid either");
+  json longer = tool("extend_grids", {{"step_id", item.key}});
+  if (longer.value("isError", false)) log("    could not lengthen the grid lines: " + AgentLoop::result_text(longer));
+  json ids = json::array();
+  for (const auto& e : lines) ids.push_back(e["id"]);
+  close_questions([&](const WorkItem& w) { return w.id == item.id; }, "asked in one question");
+  ask(item, std::format("The agent read the grid of {} by eye because the detector could not ({}). Please check the {} grid lines and their spacing before the elements.",
+                        item.sheet_id, why, lines.size()), ids);
+  out.status = item_status::kDone;
+  out.result["summary"] = std::format("{} grid lines read by the agent, not measured: please check them", lines.size());
+  return out;
+}
+
+JobRunner::ItemOutcome JobRunner::run_grids(const WorkItem& item, const std::atomic<bool>& pause) {
   json r = tool("detect_grids", {{"sheet_id", item.sheet_id}});
   if (r.value("isError", false)) {
-    std::string err = AgentLoop::result_text(r);
-    ask(item, std::format("Grid detection failed on {}: {}. Please provide the grid (labels and spacing).", item.sheet_id, err));
-    return {item_status::kUncertain, {{"summary", err}}};
+    const std::string err = AgentLoop::result_text(r);
+    return read_grids(item, err.substr(0, 200), std::format("Grid detection failed on {}: {}. Please provide the grid (labels and spacing).", item.sheet_id, err), pause);
   }
   json g = r["structuredContent"];
   if (g.value("refused", false)) {
-    ask(item, std::format("grid-detector found no defensible grid on {} ({}). Please provide the grid.", item.sheet_id, g.value("reason", "")));
-    return {item_status::kUncertain, {{"summary", "detector refused"}}};
+    const std::string reason = g.value("reason", "");
+    return read_grids(item, "detector refused: " + reason.substr(0, 200),
+                      std::format("grid-detector found no defensible grid on {} ({}). Please provide the grid.", item.sheet_id, reason), pause);
   }
-  const json& model = g.value("model_grids", json::array());
+  const json model = g.value("model_grids", json::array());
   if (model.empty()) {
     std::string notes;
     for (const auto& n : g.value("notes", json::array())) notes += n.get<std::string>() + "; ";
-    ask(item, std::format("Grid lines were found on {} but their spacing is not figured: {}Please give the bay dimensions.", item.sheet_id, notes));
-    return {item_status::kUncertain, {{"summary", "positions not established"}, {"lines", g.value("v_count", 0) + g.value("h_count", 0)}}};
+    return read_grids(item, "positions not established", std::format("Grid lines were found on {} but their spacing is not figured: {}Please give the bay dimensions.", item.sheet_id, notes),
+                      pause);
   }
   clear_step(item.key);
   // evidence per line: the drawn line on the sheet
@@ -621,6 +656,7 @@ JobRunner::ItemOutcome JobRunner::run_agent_item(const WorkItem& item, const std
                                  : item.category == "Beam" ? "create_beams"
                                  : item.category == "Slab" ? "create_slabs"
                                  : item.category == "Wall" ? "create_walls"
+                                 : item.category == "Grid" ? "create_grids"
                                                            : "";
   bool tried_build = false;
   std::set<std::int64_t> placed;  // built by this item, or found already built at the same place

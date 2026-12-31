@@ -1143,3 +1143,45 @@ TEST(VisualTraining, TheBuildSeesWhatTheUserBoxed) {
     EXPECT_EQ(seen.find("image_url") != std::string::npos, vision);
   }
 }
+
+TEST(JobRunner, TheAgentReadsTheGridWhenTheDetectorRefuses) {
+  for (const bool readable : {true, false}) {
+    Rig rig("mcc_job_refused_grid.mccbim");
+    std::vector<model::ElementId> old;
+    for (const auto* e : rig.doc.elements(model::Category::Grid)) old.push_back(e->id);
+    rig.doc.begin_step("clear");
+    for (const auto id : old) rig.doc.remove(id);
+    rig.doc.commit_step();
+    MockServer srv([&](const json& req) {
+      if (!readable) return reply_text("NONE: no bubbles");
+      if (last_role(req) == "tool") return reply_text("Read 4 grid lines.");
+      EXPECT_NE(first_user_text(req).find("grids:P"), std::string::npos);
+      return reply_tool("create_grids", json{{"step_id", "grids:P"},
+                                             {"confidence", 0.9},
+                                             {"grids",
+                                              {{{"label", "RD1"}, {"start", {0, -2000}}, {"end", {0, 10000}}},
+                                               {{"label", "RD2"}, {"start", {9000, -2000}}, {"end", {9000, 10000}}},
+                                               {{"label", "RD3"}, {"start", {18000, -2000}}, {"end", {18000, 10000}}},
+                                               {{"label", "RDD"}, {"start", {-2000, 0}}, {"end", {9000, 0}}}}}}
+                                            .dump());
+    });
+    const std::string sheet = add_plan(rig, "P", {});
+    rig.drawings.grids[sheet] = {};
+    rig.drawings.grids[sheet].refused = true;
+    VlmClient client(srv.config());
+    auto job = rig.store->create_job(json::object());
+    WorkItem w;
+    w.kind = "grids", w.category = "Grid", w.sheet_id = sheet, w.key = "grids:P", w.title = "Detect the grid";
+    rig.store->add_items(job, {w});
+    JobRunner runner = rig.runner(&client, online_caps(/*vision=*/true));
+    std::atomic<bool> pause{false};
+    runner.run(job, pause);
+    const auto open = rig.store->uncertainties(job, "open");
+    ASSERT_EQ(open.size(), 1u);
+    EXPECT_EQ(rig.count(model::Category::Grid), readable ? 4 : 0);
+    EXPECT_EQ(rig.store->items(job)[0].status, readable ? "done" : "uncertain");
+    EXPECT_NE(open[0].question.find(readable ? "by eye" : "Please provide the grid"), std::string::npos) << open[0].question;
+    for (const auto* e : rig.doc.elements(model::Category::Grid))
+      if (const auto& g = std::get<model::Grid>(e->data); g.label == "RDD") EXPECT_GT(g.end.x, 18000);
+  }
+}

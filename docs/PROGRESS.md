@@ -307,6 +307,8 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
   names rightly with the tested example left out. Stored in data/memory (visual.sqlite, visual/), shared by all projects.
 - Grid (2026-12-31): a dimension that does not fit its bay (over 15% off on an axis drawn to scale) no longer stretches the model; the drawn
   bay is used, flagged as estimated, and the user is asked. During a build only the grid item, which reads a plan, may call create_grids.
+- Grid the detector refuses (2026-12-31): the grid item lets the agent read it from the plan, lengthens every line across the whole grid
+  (`model/grid_ops`, tool `extend_grids`) and asks the user to check it. Edit > Extend grid lines to the full grid does the same by hand.
 
 ### Memory retrieval (light RAG, 2026-12-09)
 

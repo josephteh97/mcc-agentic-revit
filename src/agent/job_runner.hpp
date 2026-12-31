@@ -85,7 +85,9 @@ class JobRunner {
     nlohmann::json result = nlohmann::json::object();
   };
   ItemOutcome execute(const WorkItem& item, const std::atomic<bool>& pause);
-  ItemOutcome run_grids(const WorkItem& item);
+  ItemOutcome run_grids(const WorkItem& item, const std::atomic<bool>& pause);
+  // The detector found nothing usable: the agent reads the grid off the plan itself. Asks `question` when it cannot either.
+  ItemOutcome read_grids(const WorkItem& item, const std::string& why, const std::string& question, const std::atomic<bool>& pause);
   ItemOutcome run_agent_item(const WorkItem& item, const std::string& instructions, const std::atomic<bool>& pause);
   ItemOutcome run_check(const WorkItem& item);
   std::string level_instructions(const WorkItem& item);

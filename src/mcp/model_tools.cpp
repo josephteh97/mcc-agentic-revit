@@ -1,5 +1,6 @@
 #include "mcp/model_tools.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <format>
@@ -13,6 +14,7 @@
 #include "core/utf8.hpp"
 #include "export/ifc_export.hpp"
 #include "model/geometry.hpp"
+#include "model/grid_ops.hpp"
 #include "model/serialize.hpp"
 
 namespace mcc::mcp {
@@ -107,6 +109,13 @@ class StepScope {
   Document& d_;
   bool owned_ = false;
 };
+
+// Sections and elevations show some grid lines at their own spacing: while building, only the grid item, which reads a
+// plan, may set them.
+void plan_grid_only(const ModelToolHooks& hooks) {
+  const std::string scope = hooks.edit_scope ? hooks.edit_scope() : "";
+  if (!scope.empty() && !scope.starts_with("grids:")) throw ToolError("the grid comes from the plan view only; this work item cannot create or change grid lines");
+}
 
 Vec2 grid_intersection(const Document& doc, const std::string& a, const std::string& b) {
   const Grid *ga = nullptr, *gb = nullptr;
@@ -299,15 +308,32 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
   server.add_tool({"create_grids", "Create or update grid lines. Labels are case-sensitive ('A' and 'a' are different lines).",
                    batch("grids", item({{"label", str()}, {"start", point()}, {"end", point()}}, {"label", "start", "end"})),
                    [d, hooks](const json& a) {
-                     // Sections and elevations show some grid lines at their own spacing: while building, only the grid
-                     // item, which reads a plan, may set them.
-                     if (const std::string scope = hooks->edit_scope ? hooks->edit_scope() : ""; !scope.empty() && !scope.starts_with("grids:"))
-                       throw ToolError("the grid comes from the plan view only; this work item cannot create or change grid lines");
+                     plan_grid_only(*hooks);
                      return ToolOutput{run_batch(*d, a, "grids", *hooks, [&](const json& it) {
                        std::string label = it["label"];
                        Grid g{label, resolve_point(*d, it["start"]), resolve_point(*d, it["end"])};
                        return upsert(*d, it.value("key", "grid:" + label), g, provenance_from(it, hooks->confidence_threshold));
                      })};
+                   }});
+
+  server.add_tool({"extend_grids", "Lengthen grid lines so that each runs across all the lines that cross it (nothing is moved sideways or shortened).",
+                   {{"type", "object"},
+                    {"properties", {{"step_id", str()}, {"labels", {{"type", "array"}, {"items", str()}, {"description", "only these; default all"}}}}},
+                    {"additionalProperties", false}},
+                   [d, hooks, changed](const json& a) {
+                     plan_grid_only(*hooks);
+                     std::vector<ElementId> ids;
+                     if (a.contains("labels")) {
+                       const auto labels = a["labels"].get<std::vector<std::string>>();
+                       for (const Element* e : d->elements(Category::Grid))
+                         if (std::find(labels.begin(), labels.end(), std::get<Grid>(e->data).label) != labels.end()) ids.push_back(e->id);
+                       if (ids.empty()) throw ToolError("none of these grid lines exists");
+                     }
+                     StepScope step(*d, a);
+                     const auto done = extend_grids(*d, ids);
+                     step.commit();
+                     changed();
+                     return ToolOutput{{{"extended", done.size()}}};
                    }});
 
   json profile_schema = {{"type", "object"},

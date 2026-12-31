@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "model/grid_ops.hpp"
 #include "model/properties.hpp"
 
 using namespace mcc::model;
@@ -101,4 +102,26 @@ TEST_F(Panel, TypeEditReachesEveryElementOfTheType) {
   EXPECT_EQ(row(property_rows(d, {on}), "Width").value, "900");
   d.undo();
   EXPECT_EQ(row(property_rows(d, {on}), "Width").value, "800");
+}
+
+TEST(GridOps, ShortLinesReachTheWholeGrid) {
+  // As the agent drew it: RD1..RD14 whole, RDD..RDF only from RD1 to RD7.
+  Document d;
+  d.begin_step("g");
+  for (int i = 0; i < 14; ++i) d.upsert("v" + std::to_string(i), Grid{"RD" + std::to_string(i + 1), {i * 9000.0, -3000}, {i * 9000.0, 20000}});
+  std::vector<ElementId> h;
+  for (int i = 0; i < 3; ++i) h.push_back(d.upsert("h" + std::to_string(i), Grid{std::string("RD") + char('D' + i), {-3000, i * 8000.0}, {54000, i * 8000.0}}));
+  d.upsert("s", Grid{"S", {0, 0}, {3000, 3000}});  // a short slanted line reaches nothing new
+  EXPECT_EQ(extend_grids(d, {h[0]}), std::vector<ElementId>{h[0]});  // only the selected one
+  EXPECT_EQ(extend_grids(d).size(), 2u);
+  EXPECT_TRUE(extend_grids(d).empty());
+  d.commit_step();
+  for (int i = 0; i < 3; ++i) {
+    const auto& g = std::get<Grid>(d.find(h[i])->data);
+    EXPECT_DOUBLE_EQ(g.start.x, -3000);
+    EXPECT_GT(g.end.x, 13 * 9000.0);  // past RD14
+    EXPECT_NEAR(g.end.y, i * 8000.0, 1e-6);
+  }
+  d.undo();
+  EXPECT_EQ(d.find(h[0]), nullptr);
 }
