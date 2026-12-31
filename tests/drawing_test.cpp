@@ -197,6 +197,8 @@ TEST(GridConvert, AnOverallDimensionDoesNotStretchOneBay) {
   unread["result"]["v_bays"][2] = nullptr;
   unread["result"]["px_per_mm"] = 200.0 / 90000;
   EXPECT_EQ(x(drawing::convert_grid_result(unread, 480, 240)), (std::vector<double>{0, 8400, 16800, 25200, 33600}));
+  // a small bay is a few pixels wide: one pixel of rounding does not make its figure wrong
+  EXPECT_EQ(x(drawing::convert_grid_result(sheet({8400, 8400, 200, 8400}, {100, 300, 500, 506, 706}), 480, 240)), (std::vector<double>{0, 8400, 16800, 17000, 25400}));
   // a real wider bay stays, and so do figures on a sheet that is not drawn to scale
   EXPECT_EQ(x(drawing::convert_grid_result(sheet({8400, 8400, 12600, 8400}, {100, 260, 420, 660, 820}), 480, 240)), (std::vector<double>{0, 8400, 16800, 29400, 37800}));
   EXPECT_EQ(x(drawing::convert_grid_result(sheet({3000, 9000, 6000, 1500}, {100, 300, 500, 700, 900}), 480, 240)), (std::vector<double>{0, 3000, 12000, 18000, 19500}));

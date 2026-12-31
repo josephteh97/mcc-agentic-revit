@@ -402,13 +402,14 @@ JobRunner::ItemOutcome JobRunner::read_grids(const WorkItem& item, const std::st
                                                item.key, item.title, item.sheet_id, why, item.key),
                                    pause);
   if (out.status == item_status::kPending) return out;
+  for (const auto& u : store_.uncertainties(item.job_id, "open"))  // one question about the lines is enough; the agent's own ones stay
+    if (u.item_id == item.id && asks_to_review(u)) store_.resolve_uncertainty(u.id, "resolved", "asked in one question");
   json lines = tool("query_elements", {{"category", "Grid"}, {"limit", 400}}).value("structuredContent", json::object()).value("elements", json::array());
   if (lines.empty()) return give_up(why + "; the agent could not read the grid either");
   json longer = tool("extend_grids", {{"step_id", item.key}});
   if (longer.value("isError", false)) log("    could not lengthen the grid lines: " + AgentLoop::result_text(longer));
   json ids = json::array();
   for (const auto& e : lines) ids.push_back(e["id"]);
-  close_questions([&](const WorkItem& w) { return w.id == item.id; }, "asked in one question");
   ask(item, std::format("The agent read the grid of {} by eye because the detector could not ({}). Please check the {} grid lines and their spacing before the elements.",
                         item.sheet_id, why, lines.size()), ids);
   out.status = item_status::kDone;

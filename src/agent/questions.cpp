@@ -92,11 +92,14 @@ void review_elements(JobStore& store, const WorkItem& item, const json& element_
   else store.add_uncertainty(*q);
 }
 
+bool asks_to_review(const Uncertainty& u) {
+  return u.kind == kReviewKind || u.question.starts_with("The agent could not finish") || u.question.find("are Unverified: please confirm") != std::string::npos;
+}
+
 int close_settled(JobStore& store, const std::vector<Uncertainty>& open, const std::function<bool(std::int64_t)>& doubtful) {
   int closed = 0;
   for (const auto& u : open) {
-    const bool review = u.kind == kReviewKind || u.question.starts_with("The agent could not finish") || u.question.find("are Unverified: please confirm") != std::string::npos;
-    if (!review || u.element_ids.empty()) continue;
+    if (!asks_to_review(u) || u.element_ids.empty()) continue;
     if (std::any_of(u.element_ids.begin(), u.element_ids.end(), [&](const json& id) { return id.is_number_integer() && doubtful(id.get<std::int64_t>()); })) continue;
     store.resolve_uncertainty(u.id, "resolved", "none of its elements is Unverified any more");
     for (const auto& part : u.evidence)  // checked by the user: finished, not to be done again after the next lesson

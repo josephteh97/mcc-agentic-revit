@@ -15,14 +15,11 @@ struct Line {
   Vec2 at(double t) const { return {a.x + u.x * t, a.y + u.y * t}; }
 };
 
-// Where `l` meets `other`, along l. Lines square to each other are carried on until they meet.
+// Where `l`, carried on, meets a line square to it. Lines at a slant do not count: they rarely reach across the grid.
 std::optional<double> crossing(const Line& l, const Line& other) {
   const double sine = l.u.x * other.u.y - l.u.y * other.u.x;
-  if (std::abs(sine) < 0.3) return std::nullopt;  // side by side
-  const double dx = other.a.x - l.a.x, dy = other.a.y - l.a.y;
-  const double t = (dx * other.u.y - dy * other.u.x) / sine, s = (dx * l.u.y - dy * l.u.x) / sine;
-  if (std::abs(sine) < 0.98 && (s < 0 || s > other.len || t < 0 || t > l.len)) return std::nullopt;
-  return t;
+  if (std::abs(sine) < 0.98) return std::nullopt;
+  return ((other.a.x - l.a.x) * other.u.y - (other.a.y - l.a.y) * other.u.x) / sine;
 }
 
 }  // namespace

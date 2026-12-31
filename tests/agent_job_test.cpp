@@ -1154,7 +1154,8 @@ TEST(JobRunner, TheAgentReadsTheGridWhenTheDetectorRefuses) {
     rig.doc.commit_step();
     MockServer srv([&](const json& req) {
       if (!readable) return reply_text("NONE: no bubbles");
-      if (last_role(req) == "tool") return reply_text("Read 4 grid lines.");
+      if (req["messages"].dump().find("Is bay RD2 to RD3") != std::string::npos) return reply_text("Read 4 grid lines.");
+      if (last_role(req) == "tool") return reply_tool("record_uncertainty", json{{"question", "Is bay RD2 to RD3 9000 or 9500?"}, {"best_guess", "9000"}}.dump());
       EXPECT_NE(first_user_text(req).find("grids:P"), std::string::npos);
       return reply_tool("create_grids", json{{"step_id", "grids:P"},
                                              {"confidence", 0.9},
@@ -1177,10 +1178,10 @@ TEST(JobRunner, TheAgentReadsTheGridWhenTheDetectorRefuses) {
     std::atomic<bool> pause{false};
     runner.run(job, pause);
     const auto open = rig.store->uncertainties(job, "open");
-    ASSERT_EQ(open.size(), 1u);
+    ASSERT_EQ(open.size(), readable ? 2u : 1u);  // the agent's own question stays
     EXPECT_EQ(rig.count(model::Category::Grid), readable ? 4 : 0);
     EXPECT_EQ(rig.store->items(job)[0].status, readable ? "done" : "uncertain");
-    EXPECT_NE(open[0].question.find(readable ? "by eye" : "Please provide the grid"), std::string::npos) << open[0].question;
+    EXPECT_NE(open.back().question.find(readable ? "by eye" : "Please provide the grid"), std::string::npos) << open[0].question;
     for (const auto* e : rig.doc.elements(model::Category::Grid))
       if (const auto& g = std::get<model::Grid>(e->data); g.label == "RDD") EXPECT_GT(g.end.x, 18000);
   }

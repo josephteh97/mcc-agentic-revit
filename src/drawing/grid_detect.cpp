@@ -36,25 +36,40 @@ struct AxisStations {
   bool complete = true;
 };
 
+bool has_length(const json& bays, std::size_t i) { return i < bays.size() && bays[i].is_object() && bays[i].contains("mm") && bays[i]["mm"].is_number(); }
+bool figured(const json& bays, std::size_t i) { return has_length(bays, i) && !bays[i].value("estimated", false); }
+
+// The scale most figured bays of an axis are drawn at.
+struct AxisScale {
+  double mm_per_px = 0;
+  int figured = 0, agree = 0;  // figured bays, and those within 5% of the scale
+};
+AxisScale axis_scale(const std::vector<double>& px, const json& bays) {
+  std::vector<double> ratios;
+  for (std::size_t i = 0; i + 1 < px.size(); ++i)
+    if (figured(bays, i)) ratios.push_back(bays[i]["mm"].get<double>() / (px[i + 1] - px[i]));
+  if (ratios.empty()) return {};
+  std::sort(ratios.begin(), ratios.end());
+  AxisScale s{ratios[ratios.size() / 2], int(ratios.size()), 0};
+  for (double r : ratios) s.agree += std::abs(r - s.mm_per_px) < 0.05 * s.mm_per_px;
+  return s;
+}
+
 // A figured dimension can run over two or more bays ("16800" over 2 x 8400). The detector then gives all of it to one
 // bay and leaves the others unread. Where the drawn spacing shows that, share it out over the bays it covers.
 json share_long_dimensions(const std::vector<double>& px, json bays, const char* axis, std::vector<std::string>& notes) {
-  auto figured = [&](std::size_t i) { return i < bays.size() && bays[i].is_object() && bays[i].contains("mm") && bays[i]["mm"].is_number() && !bays[i].value("estimated", false); };
-  std::vector<double> ratios;
-  for (std::size_t i = 0; i + 1 < px.size(); ++i)
-    if (figured(i)) ratios.push_back(bays[i]["mm"].get<double>() / (px[i + 1] - px[i]));
-  if (ratios.size() < 3) return bays;
-  std::sort(ratios.begin(), ratios.end());
-  const double mm_per_px = ratios[ratios.size() / 2];
+  const AxisScale scale = axis_scale(px, bays);
+  if (scale.figured < 3) return bays;
+  const double mm_per_px = scale.mm_per_px;
   for (std::size_t i = 0; i + 1 < px.size(); ++i) {
-    if (!figured(i)) continue;
+    if (!figured(bays, i)) continue;
     const double mm = bays[i]["mm"].get<double>();
     if (mm < 1.3 * mm_per_px * (px[i + 1] - px[i])) continue;
     std::size_t lo = i, hi = i;  // the unread bays on either side that make the drawn length fit
     auto drawn = [&] { return mm_per_px * (px[hi + 1] - px[lo]); };
     while (drawn() < 0.95 * mm) {
-      if (hi + 2 < px.size() && !figured(hi + 1)) ++hi;
-      else if (lo > 0 && !figured(lo - 1)) --lo;
+      if (hi + 2 < px.size() && !figured(bays, hi + 1)) ++hi;
+      else if (lo > 0 && !figured(bays, lo - 1)) --lo;
       else break;
     }
     if (std::abs(drawn() - mm) > 0.05 * mm) continue;  // not its dimension: see replace_misread_dimensions
@@ -74,26 +89,18 @@ json share_long_dimensions(const std::vector<double>& px, json bays, const char*
 // instead, as the bay the rest of the axis has where that fits, and flagged as estimated. The same goes for bays that
 // were not read: the other bays give a better scale than the detector's own.
 json replace_misread_dimensions(const std::vector<double>& px, json bays, const char* axis, std::vector<std::string>& notes) {
-  auto figured = [&](std::size_t i) { return i < bays.size() && bays[i].is_object() && bays[i].contains("mm") && bays[i]["mm"].is_number() && !bays[i].value("estimated", false); };
-  std::vector<double> ratios;
+  const AxisScale scale = axis_scale(px, bays);
+  if (scale.figured < 3 || scale.agree * 10 < scale.figured * 6) return bays;  // not drawn to scale: the figures are all there is
+  const double mm_per_px = scale.mm_per_px;
   std::map<double, int> common;
   for (std::size_t i = 0; i + 1 < px.size(); ++i)
-    if (figured(i)) {
-      const double mm = bays[i]["mm"].get<double>();
-      ratios.push_back(mm / (px[i + 1] - px[i]));
-      ++common[mm];
-    }
-  if (ratios.size() < 3) return bays;
-  std::sort(ratios.begin(), ratios.end());
-  const double mm_per_px = ratios[ratios.size() / 2];
-  const auto agree = std::count_if(ratios.begin(), ratios.end(), [&](double r) { return std::abs(r - mm_per_px) < 0.05 * mm_per_px; });
-  if (agree * 10 < std::ptrdiff_t(ratios.size()) * 6) return bays;  // not drawn to scale: the figures are all there is
+    if (figured(bays, i)) ++common[bays[i]["mm"].get<double>()];
   for (std::size_t i = 0; i + 1 < px.size(); ++i) {
     while (bays.size() <= i) bays.push_back(nullptr);
-    const bool was_figured = figured(i);
-    const bool has_mm = bays[i].is_object() && bays[i].contains("mm") && bays[i]["mm"].is_number();
+    const bool was_figured = figured(bays, i);
+    const bool has_mm = has_length(bays, i);
     const double mm = has_mm ? bays[i]["mm"].get<double>() : 0, drawn = mm_per_px * (px[i + 1] - px[i]);
-    if (has_mm && std::abs(mm - drawn) <= 0.15 * drawn) continue;
+    if (has_mm && std::abs(mm - drawn) <= 0.15 * drawn + 2 * mm_per_px) continue;  // the lines are known to a pixel each
     double use = std::round(drawn / 50) * 50;
     int most = 1;
     for (const auto& [value, count] : common)
