@@ -265,6 +265,7 @@ class StudioApp {
   std::int64_t next_attachment_id_ = 1;
   std::optional<agent::EditProposal> pending_edit_;  // waiting for Apply / Cancel (UI thread)
   std::int64_t pending_edit_attachment_ = 0;
+  std::string chat_note_;  // what became of the last card; told to the agent with the next question
   struct Identify {
     agent::Attachment a;
     std::vector<model::ElementId> ids;

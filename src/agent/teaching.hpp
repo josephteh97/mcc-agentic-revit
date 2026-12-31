@@ -51,6 +51,10 @@ struct TeachingProposal {
 // Cheap pre-check before asking the model: corrections, definitions, answers, or a pointed-at region.
 bool looks_like_teaching(const std::string& text, bool has_open_questions);
 
+// "delete ...", "the spacing is wrong, move RDG 500 to the right": something to do now, not something to remember.
+// Words that make it a rule ("always", "from now on") or an answer to a question keep it teaching.
+bool asks_for_change(const std::string& text);
+
 // Regions the user pointed at, written in chat as "[region <sheet_id> x0,y0,x1,y1]".
 struct RegionRef {
   std::string sheet_id;

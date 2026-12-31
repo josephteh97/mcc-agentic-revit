@@ -315,6 +315,12 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
 - Chat: "delete grid line RDG", "delete grid lines RDD to RDM", "delete all grid lines", "delete these grid lines" show a card; nothing goes before Apply. Read without the model (`agent/grid_request`).
 - 3D view: a click on a grid bubble, or on a line with no element in front, selects it (blue); then Delete as for any element.
 
+### More model tools, and changes from chat (2026-12-31)
+- Read only: `list_grids` (order and spacings), `check_model` (built twice, off the grid, beam ends and columns without support).
+- Edits (`model/edit_ops`, `mcp/edit_tools`): `move_grids`, `rename_grid`, `move_elements`, `copy_to_levels`, `snap_to_grid`, `rename_level`, `undo`, `redo`. Refused while a build runs, and not offered to the build agent.
+- Chat: the agent may call the tools that change the model, but they run on a copy (`agent/draft_edits`). The user gets a card; Apply repeats the calls on the model as one undo step and marks the elements as the user's. If the model changed in between, Apply refuses.
+- An order ("delete ...", "RDG is wrong, move it") is no longer read as teaching, also with questions open (`asks_for_change`). "always ...", "from now on ..." and answers to questions still are.
+
 ### Memory retrieval (light RAG, 2026-12-09)
 
 - `MemoryStore::search` ranks everything taught in scope (lessons, dictionary, teaching summaries): IDF-weighted

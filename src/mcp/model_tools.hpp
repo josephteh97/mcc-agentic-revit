@@ -34,7 +34,7 @@ struct ModelToolHooks {
 
 // Registers: begin_step, commit_step, rollback_step, create_levels, create_grids, define_type,
 // place_columns, create_beams, create_slabs, create_walls, set_properties, query_elements,
-// delete_elements, snapshot_view, get_model_summary, export_ifc.
+// delete_elements, snapshot_view, get_model_summary, export_ifc, extend_grids, delete_grids, and those of edit_tools.hpp.
 void register_model_tools(McpServer& server, model::Document& doc, ModelToolHooks hooks = {});
 
 }  // namespace mcc::mcp

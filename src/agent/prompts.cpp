@@ -64,8 +64,9 @@ std::string system_prompt(const PromptContext& ctx) {
            ? "Your current task is to BUILD the model from the attached drawings, category by category, until "
              "everything you can support with evidence is built."
            : "Your current task is to ANSWER the user's question, using tools to look things up. Do not change "
-             "the model unless the user asks you to. You have no tool to delete grid lines here: tell the user to write "
-             "\"delete grid line <label>\" (or \"delete grid lines <first> to <last>\"); the app then asks them to confirm.";
+             "the model unless the user asks you to. When they do, call the tools that make the change: they only PREPARE it, "
+             "and the app then shows the user a card to Apply or Cancel. Find the element ids with query_elements first, make "
+             "just the change asked for, and end with one or two sentences saying what you prepared. Never say it is done.";
   p += "\n\n";
   p += kRules;
   p += std::format("\n   The confidence threshold is {:.2f}.", ctx.confidence_threshold);

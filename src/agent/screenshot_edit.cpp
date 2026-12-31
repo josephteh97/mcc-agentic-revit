@@ -225,7 +225,9 @@ json element_table(const model::Document& doc, const std::vector<ElementId>& ids
 
 std::string EditProposal::render() const {
   std::string s = summary.empty() ? "Proposed edit:" : summary;
-  for (const auto& op : ops) {
+  constexpr std::size_t kShown = 20;
+  for (std::size_t i = 0; i < ops.size() && i < kShown; ++i) {
+    const auto& op = ops[i];
     if (op.op == "set") {
       for (const auto& [k, v] : op.data.items())
         s += std::format("\n- {}: {} {} -> {}", op.label, k, op.before.contains(k) ? op.before[k].dump() : "?", v.dump());
@@ -237,6 +239,7 @@ std::string EditProposal::render() const {
       s += std::format("\n- delete {}", op.label);
     }
   }
+  if (ops.size() > kShown) s += std::format("\n- and {} more", ops.size() - kShown);
   s += "\nNothing changes until you press Apply; one Undo reverts all of it.";
   return s;
 }
@@ -468,10 +471,54 @@ std::string ApplyResult::text() const {
                      touched.size() == 1 ? "" : "s", deleted ? std::format(", {} deleted", deleted) : "");
 }
 
-ApplyResult apply_edit(mcp::McpServer& server, const model::Document& doc, const EditProposal& p, const std::string& step_id,
+namespace {
+
+// Repeats the calls that were tried on a copy. The model must still be the one they were tried on: element ids and "what
+// is already there" would differ.
+ApplyResult apply_calls(mcp::McpServer& server, model::Document& doc, const EditProposal& p) {
+  if (doc.revision() != p.revision) throw std::runtime_error("the model has changed since this was prepared; ask again");
+  ApplyResult out;
+  out.step_id = p.step_id;
+  doc.begin_step(p.step_id);
+  try {
+    for (const auto& c : p.calls) {
+      const json r = server.call_tool(c["tool"], c["arguments"]);
+      if (r.value("isError", false)) throw std::runtime_error(r["content"][0].value("text", std::string{}));
+    }
+    const model::Evidence said{.sheet_id = "user", .bbox = {}, .quote = short_text(p.user_text, 300), .memory_ids = {}};
+    for (const auto& op : p.ops) {
+      if (op.op == "delete") ++out.deleted;
+      if (op.op == "add" || op.op == "set") out.touched.push_back(op.element);
+      if (op.op == "define_type")
+        if (const model::ElementType* t = doc.find_type(op.data.value("name", std::string{}))) {
+          model::ElementType mine = *t;
+          mine.by_user = true;
+          doc.define_type(mine);
+        }
+    }
+    for (const ElementId id : p.confirmed)
+      if (const model::Element* e = doc.find(id)) {
+        model::Provenance now = e->provenance;
+        now.evidence.push_back(said);
+        now.status = model::Status::Verified;
+        now.confidence = 1;
+        doc.set_provenance(id, now);
+      }
+    doc.commit_step();
+  } catch (const std::exception& ex) {
+    if (doc.in_step()) doc.rollback_step();
+    throw std::runtime_error(std::string("the edit was not applied (nothing changed): ") + ex.what());
+  }
+  return out;
+}
+
+}  // namespace
+
+ApplyResult apply_edit(mcp::McpServer& server, model::Document& doc, const EditProposal& p, const std::string& step_id,
                        std::int64_t attachment_id) {
   if (p.ops.empty()) throw std::runtime_error("the proposal has no edits");
   if (doc.in_step()) throw std::runtime_error("a step is open (the agent is working); try again when it has finished");
+  if (!p.calls.empty()) return apply_calls(server, doc, p);
   json evidence = {{"sheet_id", "user-screenshot"}, {"quote", short_text(p.user_text, 300)}};
   if (attachment_id) evidence["attachment_id"] = attachment_id;
 

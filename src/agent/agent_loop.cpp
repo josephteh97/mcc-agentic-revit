@@ -6,6 +6,7 @@
 #include <spdlog/spdlog.h>
 
 #include "agent/context.hpp"
+#include "agent/draft_edits.hpp"
 #include "mcp/base64.hpp"
 
 namespace mcc::agent {
@@ -42,14 +43,16 @@ std::vector<std::string> AgentLoop::result_images(const json& result) {
   return out;
 }
 
-json AgentLoop::tools_for(Purpose purpose) const {
+json AgentLoop::tools_for(Purpose purpose, bool with_edits) const {
   json all = server_.tool_list();
   if (purpose == Purpose::Build) {
     // The runner owns steps (each work item is one step, via step_id on the batch tools); an agent
     // that opens a step and forgets to commit it blocks every later tool call. File-level tools are
     // the user's, not the agent's.
     // memory_add too: the agent saves memory only through a teaching summary the user confirmed.
-    static const std::set<std::string> withheld = {"begin_step", "commit_step", "rollback_step", "export_ifc", "export_rvt", "add_drawings", "memory_add"};
+    static const std::set<std::string> withheld = {"begin_step", "commit_step", "rollback_step", "export_ifc", "export_rvt", "add_drawings", "memory_add",
+                                                   // edits of the finished model, not of a work item
+                                                   "move_grids", "rename_grid", "move_elements", "copy_to_levels", "snap_to_grid", "rename_level", "undo", "redo"};
     json out = json::array();
     for (const auto& t : all)
       if (!withheld.contains(t.value("name", ""))) out.push_back(t);
@@ -58,10 +61,10 @@ json AgentLoop::tools_for(Purpose purpose) const {
   static const std::set<std::string> read_only = {"list_sheets",    "render_sheet",      "crop_region",       "search_text",
                                                   "read_text",      "locate_elements", "measure_drawing",
                                                   "detect_grids",      "query_elements",    "get_model_summary",
-                                                  "snapshot_view",  "memory_lookup_term", "memory_lookup_image", "memory_search", "get_job_state"};
+                                                  "snapshot_view",  "memory_lookup_term", "memory_lookup_image", "memory_search", "get_job_state", "list_grids", "check_model"};
   json out = json::array();
   for (const auto& t : all)
-    if (read_only.contains(t.value("name", ""))) out.push_back(t);
+    if (const std::string name = t.value("name", ""); read_only.contains(name) || (with_edits && DraftEdits::change_tools().contains(name))) out.push_back(t);
   return out;
 }
 
@@ -138,7 +141,8 @@ LoopResult AgentLoop::run(std::vector<ChatMessage>& history, const json& tools, 
         res = {{"content", json::array({{{"type", "text"}, {"text", "tool '" + call.name + "' is not available for this task"}}})},
                {"isError", true}};
       } else {
-        res = server_.call_tool(call.name, call.arguments);
+        auto taken = events.run_instead ? events.run_instead(call) : std::nullopt;
+        res = taken ? std::move(*taken) : server_.call_tool(call.name, call.arguments);
       }
       r.tools_used.push_back(call.name);
       if (events.on_tool) events.on_tool(call, res);

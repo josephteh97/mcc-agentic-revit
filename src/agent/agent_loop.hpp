@@ -4,6 +4,7 @@
 // failure, the step limit, or cancellation.
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,8 @@ namespace mcc::agent {
 
 struct LoopEvents {
   std::function<void(const ToolCall&, const nlohmann::json& result)> on_tool;  // after each call
+  // Takes a call instead of the server (nullopt: the server runs it as usual).
+  std::function<std::optional<nlohmann::json>(const ToolCall&)> run_instead;
   std::function<void(const std::string&)> on_note;                              // model text between calls
   // Steering (both optional; a non-empty return is sent to the model as a user message and the loop goes on):
   // on_final: the model gave a final answer; return a nudge to send it back to work (at most max_nudges times).
@@ -54,8 +57,9 @@ class AgentLoop {
   LoopResult run(std::vector<ChatMessage>& history, const nlohmann::json& tools, int max_steps,
                  const std::atomic<bool>* cancel = nullptr, const LoopEvents& events = {});
 
-  // The MCP tools offered for a purpose: everything for Build, read-only tools for Answer.
-  nlohmann::json tools_for(Purpose purpose) const;
+  // The MCP tools offered for a purpose: everything for Build, read-only tools for Answer. with_edits: also those that
+  // change the model, for a caller that runs them on a draft (LoopEvents::run_instead).
+  nlohmann::json tools_for(Purpose purpose, bool with_edits = false) const;
 
   ToolMode mode() const { return caller_.mode(); }
   void set_max_tokens(int n) { caller_.set_max_tokens(n); }

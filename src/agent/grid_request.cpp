@@ -83,13 +83,14 @@ GridDeleteRequest grid_delete_request(const model::Document& doc, const std::str
   bool about_grids = false, all = false, these = false;
   std::vector<const Element*> found;
   const Element* last = nullptr;
-  bool range = false;
+  bool range = false, between_two = false;
   for (++i; i < words.size(); ++i) {
     const std::string w = lower(words[i]);
     if (w.starts_with("grid")) about_grids = true;
     if (w == "all" || w == "every") all = true;
     else if (w == "these" || w == "this" || w == "selected" || w == "those") these = true;
-    else if ((w == "to" || w == "until" || w == "till") && last) range = true;
+    else if (w == "between") between_two = true;
+    else if ((w == "to" || (w == "and" && between_two) || w == "until" || w == "till") && last) range = true;
     else if (const Element* e = find_label(grids, words[i]); e && !(filler.contains(w) && grid_of(e).label != words[i])) {
       if (range && last) {
         for (const auto* x : between(grids, last, e)) found.push_back(x);
@@ -98,6 +99,7 @@ GridDeleteRequest grid_delete_request(const model::Document& doc, const std::str
       }
       last = e;
       range = false;
+      if (found.size() > 1) between_two = false;
     } else if (!filler.contains(w)) {
       // A name we do not have ("RDZ", "15"), or a word about something else.
       const bool name = std::any_of(words[i].begin(), words[i].end(), [](unsigned char c) { return std::isdigit(c) || std::isupper(c); }) && words[i].size() <= 6;

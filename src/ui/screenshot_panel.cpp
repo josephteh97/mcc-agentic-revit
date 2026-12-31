@@ -344,6 +344,7 @@ void StudioApp::apply_pending_edit() {
   try {
     agent::ApplyResult r = agent::apply_edit(*mcp_, doc_, p, att ? std::format("edit-{}", att) : std::string("edit-chat"), att);
     dirty_ = true;
+    chat_note_ = "The user applied the prepared change.";
     render_opts_.highlighted.clear();
     post_chat("agent", r.text());
     log("Applied " + r.step_id + " (Edit > Undo reverts it)");
@@ -360,6 +361,7 @@ void StudioApp::apply_pending_edit() {
 void StudioApp::cancel_pending_edit() {
   if (!pending_edit_) return;
   pending_edit_.reset();
+  chat_note_ = "The user cancelled the prepared change: the model is as before.";
   render_opts_.highlighted.clear();
   post_chat("system", "Cancelled: the model is unchanged.");
 }

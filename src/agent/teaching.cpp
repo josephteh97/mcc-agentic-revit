@@ -1,6 +1,7 @@
 #include "agent/teaching.hpp"
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <map>
 #include <cctype>
@@ -50,7 +51,35 @@ std::vector<RegionRef> parse_regions(const std::string& text) {
 
 // ---------------- detection ----------------
 
+bool asks_for_change(const std::string& text) {
+  std::string t = lower(text);
+  for (const char* rule : {"[region ", "answer to question #", "always", "never", "remember", "next time", "from now on", " means ", "stands for"})
+    if (t.find(rule) != std::string::npos) return false;
+  static const std::set<std::string> verbs = {"delete", "remove", "erase", "move", "shift", "copy", "add", "create", "recreate", "place", "draw", "rename", "change",
+                                              "make", "set", "resize", "rotate", "replace", "extend", "snap", "fix", "undo"};
+  static const std::set<std::string> lead = {"please", "pls", "can", "could", "you", "help", "me", "to", "just", "now", "ok", "and", "then", "so"};
+  // An order opens the message or a part of it.
+  bool opening = true;
+  std::string word;
+  for (const char c : t + " ") {
+    if (std::isalpha(static_cast<unsigned char>(c)) || c == '\'') {
+      word += c;
+      continue;
+    }
+    if (!word.empty()) {
+      if (opening && verbs.contains(word)) return true;
+      opening = lead.contains(word) && (opening || word == "please" || word == "pls" || word == "and" || word == "then" || word == "so");
+      word.clear();
+    } else if (std::isdigit(static_cast<unsigned char>(c))) {
+      opening = false;
+    }
+    if (c == '.' || c == ',' || c == ';' || c == '!' || c == '\n' || c == ':') opening = true;
+  }
+  return false;
+}
+
 bool looks_like_teaching(const std::string& text, bool has_open_questions) {
+  if (asks_for_change(text)) return false;
   const std::string t = " " + lower(text) + " ";
   if (t.find("[region ") != std::string::npos) return true;
   if (t.find("answer to question #") != std::string::npos) return true;

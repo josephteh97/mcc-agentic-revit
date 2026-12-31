@@ -13,6 +13,7 @@
 #include "agent/job_runner.hpp"
 #include "agent/job_store.hpp"
 #include "agent/job_tools.hpp"
+#include "agent/draft_edits.hpp"
 #include "agent/grid_request.hpp"
 #include "agent/missing_drawings.hpp"
 #include "agent/planner.hpp"
@@ -187,6 +188,25 @@ TEST(AgentLoop, StepLimitAndReadOnlyTools) {
   LoopResult r = loop.run(h, ro, 3, nullptr, {.on_tool = [&](const ToolCall&, const json&) { ++calls; }});
   EXPECT_EQ(r.status, LoopResult::Status::StepLimit);
   EXPECT_EQ(calls, 3);
+}
+
+// A change asked for in chat reaches the draft, never the model.
+TEST(AgentLoop, ChatChangesRunOnTheDraft) {
+  Rig rig("mcc_job_draft.mccbim");
+  int round = 0;
+  MockServer srv([&](const json&) { return round++ ? reply_text("Prepared.") : reply_tool("create_levels", R"({"levels":[{"name":"L9","elevation":99000}]})"); });
+  VlmClient client(srv.config());
+  AgentLoop loop(rig.server, client, ToolMode::ToolCalling);
+  DraftEdits draft(rig.doc, 0.7);
+  std::vector<ChatMessage> h{ChatMessage::system("s"), ChatMessage::user("add level L9")};
+  LoopEvents ev;
+  ev.run_instead = [&](const ToolCall& c) { return draft.call(c); };
+  EXPECT_EQ(loop.run(h, loop.tools_for(Purpose::Answer, true), 5, nullptr, ev).status, LoopResult::Status::Answered);
+  EXPECT_FALSE(rig.doc.find_level("L9"));
+  EXPECT_EQ(draft.changes(), 1u);
+  apply_edit(rig.server, rig.doc, draft.proposal("add level L9"), "", 0);
+  EXPECT_TRUE(rig.doc.find_level("L9"));
+  for (const auto& t : loop.tools_for(Purpose::Build)) EXPECT_NE(t["name"], "undo");
 }
 
 TEST(JobRunner, OneBadItemDoesNotStopTheJob) {
@@ -1205,6 +1225,7 @@ TEST(GridRequest, ReadsWhichLinesToDelete) {
   EXPECT_EQ(ask("Please remove gridlines rd2, RD4 and A.").ids, (Ids{id["RD2"], id["RD4"], id["A"]}));
   EXPECT_EQ(ask("delete grid lines RDD to RDF").ids.size(), 3u);
   EXPECT_EQ(ask("delete RD2-RD5 grid lines").ids.size(), 4u);
+  EXPECT_EQ(ask("delete the grid lines between RDF and RDD").ids.size(), 3u);
   EXPECT_EQ(ask("delete all grid lines").ids.size(), 11u);
   EXPECT_EQ(ask("delete these grid lines", {id["RD1"]}).ids, Ids{id["RD1"]});
   d.begin_step("again");

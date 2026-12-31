@@ -259,6 +259,12 @@ TEST(Teaching, DetectionAndRegions) {
   EXPECT_TRUE(looks_like_teaching("[region S1 10,20,30,40] this symbol means a construction joint", false));
   EXPECT_TRUE(looks_like_teaching("No, C1 should be 900x900", true));
   EXPECT_FALSE(looks_like_teaching("How many columns are on L2?", true));
+  // an order is carried out, not remembered
+  for (const char* order : {"delete the grid lines between RDM and RDD, they are wrong", "the grid is wrong, please delete RDD to RDM and recreate it with the correct positions",
+                            "RDG is not correct. Move it 500 mm to the right", "can you make C1 900x900 instead", "these are wrong please remove"})
+    EXPECT_FALSE(looks_like_teaching(order, true)) << order;
+  for (const char* lesson : {"always delete walls on grid lines, they are wrong", "Answer to question #4: delete it, it is wrong", "the columns you move should be 800x800", "this is the wrong way to add beams"})
+    EXPECT_TRUE(looks_like_teaching(lesson, true)) << lesson;
   auto r = parse_regions("see [region MRS-326 - RRC6-00 10,20.5,30,40] and [region S2 1,2,3,4]");
   ASSERT_EQ(r.size(), 2u);
   EXPECT_EQ(r[0].sheet_id, "MRS-326 - RRC6-00");

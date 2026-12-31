@@ -3,6 +3,7 @@
 // thread only through the MCP dispatcher, and posts UI updates back the same way.
 #include <imgui.h>
 
+#include <utility>
 #include <algorithm>
 #include <chrono>
 #include <format>
@@ -12,6 +13,7 @@
 
 #include "agent/agent_loop.hpp"
 #include "agent/context.hpp"
+#include "agent/draft_edits.hpp"
 #include "agent/grid_request.hpp"
 #include "agent/job_runner.hpp"
 #include "agent/missing_drawings.hpp"
@@ -196,8 +198,10 @@ void StudioApp::send_chat(const std::string& text) {
   for (std::size_t i = chat_.size() > 8 ? chat_.size() - 8 : 0; i < chat_.size(); ++i)
     if (chat_[i].role == "you" || chat_[i].role == "agent") recent += chat_[i].role + ": " + chat_[i].text.substr(0, 400) + "\n";
   revising_ = false;
+  std::string chat_note = std::exchange(chat_note_, "");
+  if (pending_edit_ && !pending_edit_->calls.empty()) chat_note = "The change you prepared is not applied yet. Anything you prepare now replaces it: prepare it again as well if it is still wanted.";
   agent_thread_ = std::thread([this, text, compact_at = compact_threshold(), caps = *capabilities_, vlm = vlm_cfg_, max_steps, threshold,
-                               project, maybe_teaching, previous, open, recent] {
+                               project, maybe_teaching, previous, open, recent, chat_note = std::move(chat_note)] {
     try {
       agent::VlmClient client(vlm);
       if (maybe_teaching) {
@@ -222,7 +226,9 @@ void StudioApp::send_chat(const std::string& text) {
         }
       }
       agent::AgentLoop loop(*mcp_, client, caps.mode);
-      json tools = loop.tools_for(agent::Purpose::Answer);
+      json tools = loop.tools_for(agent::Purpose::Answer, true);
+      // Changes are tried on a copy; the user gets a card.
+      const auto draft = dispatcher_.call_sync([&] { return std::make_shared<agent::DraftEdits>(doc_, threshold); });
       if (qa_history_.empty()) {
         agent::PromptContext pc;
         pc.purpose = agent::Purpose::Answer;
@@ -250,7 +256,7 @@ void StudioApp::send_chat(const std::string& text) {
         while (cut < qa_history_.size() && !(qa_history_[cut].role == "user" && qa_history_[cut].images_png.empty())) ++cut;
         if (cut < qa_history_.size()) qa_history_.erase(qa_history_.begin() + 1, qa_history_.begin() + cut);
       }
-      std::string question = text;
+      std::string question = chat_note.empty() ? text : text + "\n\n(" + chat_note + ")";
       if (memory_) {  // what the user has taught that bears on this question
         agent::MemoryContext mc = agent::memory_context(*memory_, project, text, {}, [this](const std::string& t) { return embed_text(t); });
         if (!mc.lines.empty()) {
@@ -263,6 +269,9 @@ void StudioApp::send_chat(const std::string& text) {
       qa_history_.push_back(agent::ChatMessage::user(question));
       agent::LoopEvents ev;
       ev.on_context = [this](int tokens) { chat_context_ = tokens; };
+      ev.run_instead = [&draft](const agent::ToolCall& c) { return draft->call(c); };
+      ev.made_progress = [&draft, seen = std::size_t(0)]() mutable { return std::exchange(seen, draft->changes()) != draft->changes(); };
+      ev.max_total_rounds = 3 * max_steps;
       ev.compact_at = compact_at;
       ev.keep_message = qa_history_.size() - 1;
       ev.on_tool = [this](const agent::ToolCall& c, const json& res) {
@@ -273,6 +282,18 @@ void StudioApp::send_chat(const std::string& text) {
       agent::LoopResult r = loop.run(qa_history_, tools, max_steps, &pause_, ev);
       post_chat_async("agent", r.status == agent::LoopResult::Status::Answered ? r.text
                                                                              : std::format("({}) {}", agent::to_string(r.status), r.text));
+      if (r.status != agent::LoopResult::Status::Answered && draft->changed())
+        post_chat_async("system", "The change was not finished, so nothing was changed in the model. Ask for a smaller part of it.");
+      else if (draft->changed())
+        dispatcher_.call_sync([&] {
+          agent::EditProposal p = draft->proposal(text);
+          if (p.empty()) return 0;
+          select(p.elements);  // shown in the 3D view while the user decides
+          pending_edit_ = p;
+          pending_edit_attachment_ = 0;
+          post_chat("edit", p.render());
+          return 0;
+        });
     } catch (const agent::VlmError& ex) {
       post_chat_async("system", std::string("The model did not respond: ") + ex.what());
     } catch (const std::exception& ex) {

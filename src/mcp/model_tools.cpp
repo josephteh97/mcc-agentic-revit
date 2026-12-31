@@ -1,7 +1,6 @@
 #include "mcp/model_tools.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <format>
 #include <map>
@@ -13,6 +12,8 @@
 #include "core/named_view.hpp"
 #include "core/utf8.hpp"
 #include "export/ifc_export.hpp"
+#include "mcp/edit_tools.hpp"
+#include "mcp/step_scope.hpp"
 #include "model/geometry.hpp"
 #include "model/grid_ops.hpp"
 #include "model/serialize.hpp"
@@ -80,35 +81,6 @@ Provenance provenance_from(const json& it, double threshold) {
 }
 
 std::string fmt_mm(double v) { return std::format("{:.0f}", v); }
-
-// Opens a step if none is open; commits it on success, rolls back if the tool throws.
-class StepScope {
- public:
-  StepScope(Document& d, const json& args) : d_(d) {
-    static std::atomic<int> counter{0};
-    std::string requested = args.value("step_id", std::string{});
-    if (d_.in_step()) {
-      if (!requested.empty() && requested != d_.open_step_id())
-        throw ToolError(std::format("step '{}' is open; commit or roll it back before using step '{}'",
-                                    d_.open_step_id(), requested));
-      return;
-    }
-    d_.begin_step(requested.empty() ? std::format("mcp-{}", ++counter) : requested);
-    owned_ = true;
-  }
-  ~StepScope() {
-    if (owned_ && d_.in_step()) d_.rollback_step();
-  }
-  std::string id() const { return d_.open_step_id(); }
-  void commit() {
-    if (owned_) d_.commit_step();
-    owned_ = false;
-  }
-
- private:
-  Document& d_;
-  bool owned_ = false;
-};
 
 // Sections and elevations show some grid lines at their own spacing: while building, only the grid item, which reads a
 // plan, may set them.
@@ -254,14 +226,6 @@ Upserted upsert(Document& doc, const std::string& key, ElementData data, Provena
   }
   ElementId id = doc.upsert(key, std::move(data), std::move(prov));
   return {id, key, existed ? "updated" : "created"};
-}
-
-const char* level_of(const Element& e) {
-  if (auto* c = std::get_if<Column>(&e.data)) return c->base_level.c_str();
-  if (auto* b = std::get_if<Beam>(&e.data)) return b->level.c_str();
-  if (auto* s = std::get_if<Slab>(&e.data)) return s->level.c_str();
-  if (auto* w = std::get_if<Wall>(&e.data)) return w->base_level.c_str();
-  return "";
 }
 
 }  // namespace
@@ -685,6 +649,8 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
                      if (!png) throw ToolError("snapshot failed: " + err);
                      return ToolOutput{{{"width", p.width}, {"height", p.height}, {"level", p.level}, {"plan", p.plan}, {"view", p.view}, {"bytes", png->size()}}, png};
                    }});
+
+  register_edit_tools(server, doc, hooks);
 }
 
 }  // namespace mcc::mcp

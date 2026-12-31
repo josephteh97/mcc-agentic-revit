@@ -78,7 +78,13 @@ struct EditProposal {
   std::vector<EditOp> ops;
   std::string source;  // "rule" (deterministic) | "model"
 
-  std::string render() const;  // card text: one line per edit
+  // Asked for in chat (agent/draft_edits): the tool calls to repeat; `ops` then only describe the result.
+  nlohmann::json calls = nlohmann::json::array();  // [{"tool", "arguments"}]
+  std::string step_id;
+  std::uint64_t revision = 0;             // of the model the calls were tried on
+  std::set<model::ElementId> confirmed;  // become the user's (Verified) on Apply
+
+  std::string render() const;  // card text: one line per edit, up to 20
   bool empty() const { return ops.empty(); }
 };
 
@@ -121,7 +127,7 @@ struct ApplyResult {
 // Runs every edit through the MCP model tools inside one step `step_id` (one undo reverts all).
 // Edited and added elements become Verified with evidence = the user's words + the attachment.
 // On any failure the step is rolled back and std::runtime_error is thrown: the model is unchanged.
-ApplyResult apply_edit(mcp::McpServer& server, const model::Document& doc, const EditProposal& p, const std::string& step_id,
+ApplyResult apply_edit(mcp::McpServer& server, model::Document& doc, const EditProposal& p, const std::string& step_id,
                        std::int64_t attachment_id);
 
 // When the edit corrects every element of a type the same way (e.g. all C1 columns 800x800 -> 900x900),
