@@ -299,6 +299,10 @@ void register_model_tools(McpServer& server, Document& doc, ModelToolHooks hooks
   server.add_tool({"create_grids", "Create or update grid lines. Labels are case-sensitive ('A' and 'a' are different lines).",
                    batch("grids", item({{"label", str()}, {"start", point()}, {"end", point()}}, {"label", "start", "end"})),
                    [d, hooks](const json& a) {
+                     // Sections and elevations show some grid lines at their own spacing: while building, only the grid
+                     // item, which reads a plan, may set them.
+                     if (const std::string scope = hooks->edit_scope ? hooks->edit_scope() : ""; !scope.empty() && !scope.starts_with("grids:"))
+                       throw ToolError("the grid comes from the plan view only; this work item cannot create or change grid lines");
                      return ToolOutput{run_batch(*d, a, "grids", *hooks, [&](const json& it) {
                        std::string label = it["label"];
                        Grid g{label, resolve_point(*d, it["start"]), resolve_point(*d, it["end"])};

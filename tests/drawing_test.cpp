@@ -168,6 +168,40 @@ TEST(GridConvert, OneFigureOverTwoBaysIsShared) {
   EXPECT_EQ(x, (std::vector<double>{0, 8400, 16800, 25200, 33600}));
 }
 
+TEST(GridConvert, AnOverallDimensionDoesNotStretchOneBay) {
+  // TGCH-TD-S-200-B1-00 in the live run: every bay drawn alike, one of them read as a length many times its size.
+  auto sheet = [](std::vector<double> mm, std::vector<double> px) {
+    json lines = json::array(), labels = json::array(), ext = json::array(), bays = json::array();
+    for (std::size_t i = 0; i < px.size(); ++i) lines.push_back(px[i]), labels.push_back(std::to_string(i + 1)), ext.push_back({50, 350});
+    for (double v : mm) bays.push_back({{"mm", v}, {"estimated", false}});
+    return json{{"ok", true},
+                {"result",
+                 {{"v_lines", lines}, {"h_lines", {100, 300}}, {"v_labels", labels}, {"h_labels", {"B", "A"}}, {"v_extents", ext}, {"h_extents", {{60, 940}, {60, 940}}},
+                  {"v_bays", bays}, {"h_bays", {{{"mm", 8400}, {"estimated", false}}}}, {"px_per_mm", 200.0 / 8400}, {"image_size", {1000, 500}}}}};
+  };
+  auto x = [](const drawing::GridResult& r) {
+    std::vector<double> v;
+    for (const auto& m : r.model)
+      if (m.axis == 'V') v.push_back(m.start[0]);
+    return v;
+  };
+  for (double wrong : {168000.0, 1200.0}) {  // far too long, far too short
+    auto r = drawing::convert_grid_result(sheet({8400, 8400, wrong, 8400}, {100, 300, 500, 700, 900}), 480, 240);
+    EXPECT_EQ(x(r), (std::vector<double>{0, 8400, 16800, 25200, 33600}));
+    EXPECT_FALSE(r.model[2].position_estimated);
+    EXPECT_TRUE(r.model[3].position_estimated);
+    EXPECT_EQ(drawing::to_json(r)["detector_bays"]["v"][2]["misread"], wrong);
+  }
+  // unread, and the detector's own scale spoilt by the wrong number
+  json unread = sheet({8400, 8400, 0, 8400}, {100, 300, 500, 700, 900});
+  unread["result"]["v_bays"][2] = nullptr;
+  unread["result"]["px_per_mm"] = 200.0 / 90000;
+  EXPECT_EQ(x(drawing::convert_grid_result(unread, 480, 240)), (std::vector<double>{0, 8400, 16800, 25200, 33600}));
+  // a real wider bay stays, and so do figures on a sheet that is not drawn to scale
+  EXPECT_EQ(x(drawing::convert_grid_result(sheet({8400, 8400, 12600, 8400}, {100, 260, 420, 660, 820}), 480, 240)), (std::vector<double>{0, 8400, 16800, 29400, 37800}));
+  EXPECT_EQ(x(drawing::convert_grid_result(sheet({3000, 9000, 6000, 1500}, {100, 300, 500, 700, 900}), 480, 240)), (std::vector<double>{0, 3000, 12000, 18000, 19500}));
+}
+
 TEST(GridConvert, UnfiguredBayWithoutScaleStopsModel) {
   json out = {{"ok", true},
               {"result",

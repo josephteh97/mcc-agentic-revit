@@ -428,8 +428,17 @@ JobRunner::ItemOutcome JobRunner::run_grids(const WorkItem& item) {
     json ids = json::array();
     for (const auto& x : sc.value("results", json::array()))
       if (x.value("ok", false)) ids.push_back(x["element_id"]);
-    ask(item, std::format("Grid lines {} on {} depend on a bay that is not figured on the sheet (spacing was scaled). Please confirm the spacing.",
-                          estimated.dump(), item.sheet_id),
+    std::string misread;
+    const json tables = g.value("detector_bays", json::object());
+    for (const char* axis : {"v", "h"})
+      for (const auto& b : tables.value(axis, json::array()))
+        if (b.contains("misread"))
+          misread += std::format("\n- bay {} to {}: I read {:.0f}, but it is drawn as {:.0f}. I used {:.0f}.", b["from"].get<std::string>(), b["to"].get<std::string>(),
+                                 b["misread"].get<double>(), b["mm"].get<double>(), b["mm"].get<double>());
+    ask(item,
+        misread.empty() ? std::format("Grid lines {} on {} depend on a bay that is not figured on the sheet (spacing was scaled). Please confirm the spacing.",
+                                      estimated.dump(), item.sheet_id)
+                        : std::format("Some grid dimensions on {} do not fit the drawing. Please check:{}", item.sheet_id, misread),
         ids);
   }
   return {item_status::kDone,

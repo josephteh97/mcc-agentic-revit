@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 #include <format>
+#include <map>
 #include <stdexcept>
 
 #include "core/process.hpp"
@@ -56,10 +57,7 @@ json share_long_dimensions(const std::vector<double>& px, json bays, const char*
       else if (lo > 0 && !figured(lo - 1)) --lo;
       else break;
     }
-    if (std::abs(drawn() - mm) > 0.05 * mm) {
-      notes.push_back(std::format("{} bay {}: figured {:.0f} but drawn as about {:.0f}: please check it", axis, i + 1, mm, drawn()));
-      continue;
-    }
+    if (std::abs(drawn() - mm) > 0.05 * mm) continue;  // not its dimension: see replace_misread_dimensions
     double left = mm;
     for (std::size_t k = lo; k <= hi; ++k) {
       const double part = k == hi ? left : std::round(mm * (px[k + 1] - px[k]) / (px[hi + 1] - px[lo]) / 50) * 50;
@@ -67,6 +65,43 @@ json share_long_dimensions(const std::vector<double>& px, json bays, const char*
       bays[k] = {{"mm", part}, {"raw", bays[k].is_object() ? bays[k].value("raw", json(nullptr)) : json(nullptr)}, {"estimated", false}};
     }
     notes.push_back(std::format("{} bays {} to {}: one figured dimension of {:.0f} covers them; shared out as drawn", axis, lo + 1, hi + 1, mm));
+  }
+  return bays;
+}
+
+// A dimension that cannot belong to the bay it was read for: an overall length ("352800") or a number from a detail
+// beside the plan. On a sheet drawn to scale it would stretch or squeeze that one bay, so the drawn length is used
+// instead, as the bay the rest of the axis has where that fits, and flagged as estimated. The same goes for bays that
+// were not read: the other bays give a better scale than the detector's own.
+json replace_misread_dimensions(const std::vector<double>& px, json bays, const char* axis, std::vector<std::string>& notes) {
+  auto figured = [&](std::size_t i) { return i < bays.size() && bays[i].is_object() && bays[i].contains("mm") && bays[i]["mm"].is_number() && !bays[i].value("estimated", false); };
+  std::vector<double> ratios;
+  std::map<double, int> common;
+  for (std::size_t i = 0; i + 1 < px.size(); ++i)
+    if (figured(i)) {
+      const double mm = bays[i]["mm"].get<double>();
+      ratios.push_back(mm / (px[i + 1] - px[i]));
+      ++common[mm];
+    }
+  if (ratios.size() < 3) return bays;
+  std::sort(ratios.begin(), ratios.end());
+  const double mm_per_px = ratios[ratios.size() / 2];
+  const auto agree = std::count_if(ratios.begin(), ratios.end(), [&](double r) { return std::abs(r - mm_per_px) < 0.05 * mm_per_px; });
+  if (agree * 10 < std::ptrdiff_t(ratios.size()) * 6) return bays;  // not drawn to scale: the figures are all there is
+  for (std::size_t i = 0; i + 1 < px.size(); ++i) {
+    while (bays.size() <= i) bays.push_back(nullptr);
+    const bool was_figured = figured(i);
+    const bool has_mm = bays[i].is_object() && bays[i].contains("mm") && bays[i]["mm"].is_number();
+    const double mm = has_mm ? bays[i]["mm"].get<double>() : 0, drawn = mm_per_px * (px[i + 1] - px[i]);
+    if (has_mm && std::abs(mm - drawn) <= 0.15 * drawn) continue;
+    double use = std::round(drawn / 50) * 50;
+    int most = 1;
+    for (const auto& [value, count] : common)
+      if (count > most && std::abs(value - drawn) <= 0.03 * drawn) use = value, most = count;
+    if (was_figured) notes.push_back(std::format("{} bay {}: the dimension read is {:.0f} but the bay is drawn as {:.0f}, which is used; please check it", axis, i + 1, mm, use));
+    else notes.push_back(std::format("{} bay {}: not figured on the sheet; {:.0f} as drawn (estimate)", axis, i + 1, use));
+    bays[i] = {{"mm", use}, {"raw", bays[i].is_object() ? bays[i].value("raw", json(nullptr)) : json(nullptr)}, {"estimated", true}};
+    if (was_figured) bays[i]["misread"] = mm;
   }
   return bays;
 }
@@ -148,6 +183,8 @@ GridResult convert_grid_result(const json& out, double sheet_w_pt, double sheet_
   };
   r.v_bays = share_long_dimensions(stations(v_px), r.v_bays, "V", r.notes);
   r.h_bays = share_long_dimensions(stations(h_px), r.h_bays, "H", r.notes);
+  r.v_bays = replace_misread_dimensions(stations(v_px), r.v_bays, "V", r.notes);
+  r.h_bays = replace_misread_dimensions(stations(h_px), r.h_bays, "H", r.notes);
   AxisStations vs = chain(v_px, r.v_bays, r.px_per_mm, "V", r.notes);
   AxisStations hs = chain(h_px, r.h_bays, r.px_per_mm, "H", r.notes);
   if (vs.px.empty() || hs.px.empty() || !vs.complete || !hs.complete) {
@@ -254,6 +291,7 @@ json to_json(const GridResult& r) {
                      {"to", stations[i + 1].second},
                      {"mm", has_mm ? b["mm"] : json(nullptr)},
                      {"figured", has_mm && !b.value("estimated", false)}});
+      if (b.is_object() && b.contains("misread")) out.back()["misread"] = b["misread"];
     }
     return out;
   };

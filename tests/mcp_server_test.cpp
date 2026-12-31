@@ -295,3 +295,19 @@ TEST(UserType, ABuildDoesNotUndoTheSizeTheUserGave) {
   define(1000);
   EXPECT_DOUBLE_EQ(doc.find_type("C1")->profile.width, 1000);
 }
+
+TEST(GridScope, OnlyTheGridItemSetsGridLinesDuringABuild) {
+  model::Document doc;
+  mcp::McpServer server{"t", "1"};
+  std::string scope = "levels";  // the item that reads sections and elevations
+  mcp::ModelToolHooks hooks;
+  hooks.edit_scope = [&] { return scope; };
+  mcp::register_model_tools(server, doc, hooks);
+  const json grid = {{"grids", {{{"label", "1"}, {"start", {0, 0}}, {"end", {0, 9000}}}}}};
+  EXPECT_TRUE(server.call_tool("create_grids", grid)["isError"]);
+  EXPECT_EQ(doc.size(), 0u);
+  scope = "grids:PLAN";
+  EXPECT_FALSE(server.call_tool("create_grids", grid)["isError"]);
+  scope.clear();  // asked for in chat
+  EXPECT_FALSE(server.call_tool("create_grids", grid)["isError"]);
+}

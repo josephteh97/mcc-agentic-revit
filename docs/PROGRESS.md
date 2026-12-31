@@ -305,6 +305,8 @@ Same flow (build -> answer "L2 4500 / L3 9000" -> confirm -> resume), its own ru
   is, or let it find elements in the view and mark each right or wrong. Own element types can be added. The weights do not change: the
   named pictures go to the model as one contact sheet when it builds that category and when it is asked. "Test the agent" counts what it
   names rightly with the tested example left out. Stored in data/memory (visual.sqlite, visual/), shared by all projects.
+- Grid (2026-12-31): a dimension that does not fit its bay (over 15% off on an axis drawn to scale) no longer stretches the model; the drawn
+  bay is used, flagged as estimated, and the user is asked. During a build only the grid item, which reads a plan, may call create_grids.
 
 ### Memory retrieval (light RAG, 2026-12-09)
 
